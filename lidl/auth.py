@@ -1,0 +1,157 @@
+import base64
+import hashlib
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+import httpx
+from dotenv import dotenv_values, set_key
+
+_TOKEN_URL = "https://accounts.lidl.com/connect/token"
+_AUTH_URL = "https://accounts.lidl.com/connect/authorize"
+_CLIENT_ID = "LidlPlusNativeClient"
+_REDIRECT_URI = "com.lidlplus.app://callback"
+_SCOPE = "openid profile email offline_access lpprofile lpbadge lptransaction"
+
+# Headers that mimic the iOS app
+_APP_HEADERS = {
+    "App-Version": "24.14.0",
+    "Operating-System": "iOS",
+    "App-Identifier": "com.lidl.eci.lidl.plus",
+    "Accept-Language": "en-US",
+}
+
+
+def _pkce_pair() -> tuple[str, str]:
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()
+    ).rstrip(b"=").decode()
+    return verifier, challenge
+
+
+def _env_path() -> Path:
+    return Path(os.getenv("LIDL_ENV_FILE", ".env"))
+
+
+def _load_env() -> dict:
+    return dotenv_values(_env_path())
+
+
+def _save_tokens(access_token: str, refresh_token: str, expires_in: int) -> None:
+    env = _env_path()
+    if not env.exists():
+        env.touch()
+    set_key(str(env), "LIDL_REFRESH_TOKEN", refresh_token)
+    set_key(str(env), "LIDL_ACCESS_TOKEN", access_token)
+    set_key(str(env), "LIDL_TOKEN_EXPIRES_AT", str(int(time.time()) + expires_in - 60))
+
+
+def _exchange_code(code: str, verifier: str) -> dict:
+    cred = base64.b64encode(f"{_CLIENT_ID}:secret".encode()).decode()
+    resp = httpx.post(
+        _TOKEN_URL,
+        headers={"Authorization": f"Basic {cred}", **_APP_HEADERS},
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": _REDIRECT_URI,
+            "code_verifier": verifier,
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _refresh(refresh_token: str) -> dict:
+    cred = base64.b64encode(f"{_CLIENT_ID}:secret".encode()).decode()
+    resp = httpx.post(
+        _TOKEN_URL,
+        headers={"Authorization": f"Basic {cred}", **_APP_HEADERS},
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def login_interactive() -> str:
+    """Open browser for initial login. Returns access token."""
+    from playwright.sync_api import sync_playwright
+
+    verifier, challenge = _pkce_pair()
+    state = secrets.token_urlsafe(16)
+
+    auth_url = (
+        f"{_AUTH_URL}"
+        f"?client_id={_CLIENT_ID}"
+        f"&redirect_uri={_REDIRECT_URI}"
+        f"&response_type=code"
+        f"&scope={_SCOPE.replace(' ', '%20')}"
+        f"&code_challenge={challenge}"
+        f"&code_challenge_method=S256"
+        f"&state={state}"
+    )
+
+    code = None
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=False)
+        context = browser.new_context()
+        page = context.new_page()
+
+        def on_request(request):
+            nonlocal code
+            url = request.url
+            if url.startswith(_REDIRECT_URI):
+                match = re.search(r"[?&]code=([^&]+)", url)
+                if match:
+                    code = match.group(1)
+
+        page.on("request", on_request)
+
+        # Playwright can't navigate to custom-scheme URLs directly —
+        # intercept the redirect by catching the failed navigation instead
+        try:
+            page.goto(auth_url, wait_until="commit", timeout=5000)
+        except Exception:
+            pass
+
+        # Poll until we capture the code (user completes login + 2FA)
+        for _ in range(300):  # 5 min timeout
+            if code:
+                break
+            page.wait_for_timeout(1000)
+
+        browser.close()
+
+    if not code:
+        raise RuntimeError("Login timed out or was cancelled.")
+
+    tokens = _exchange_code(code, verifier)
+    _save_tokens(tokens["access_token"], tokens["refresh_token"], tokens.get("expires_in", 3600))
+    return tokens["access_token"]
+
+
+def get_access_token() -> str:
+    """Return a valid access token, refreshing if necessary."""
+    env = _load_env()
+    expires_at = int(env.get("LIDL_TOKEN_EXPIRES_AT", "0") or "0")
+    access_token = env.get("LIDL_ACCESS_TOKEN", "")
+    refresh_token = env.get("LIDL_REFRESH_TOKEN", "")
+
+    if access_token and time.time() < expires_at:
+        return access_token
+
+    if not refresh_token:
+        raise RuntimeError("No refresh token — run 'lidl login' first.")
+
+    tokens = _refresh(refresh_token)
+    _save_tokens(tokens["access_token"], tokens["refresh_token"], tokens.get("expires_in", 3600))
+    return tokens["access_token"]

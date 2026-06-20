@@ -1,0 +1,8 @@
+#!/bin/sh
+# Pre-commit: run smoke tests (no network)
+echo "Running smoke tests..."
+uv run pytest tests/test_db.py tests/test_search.py -q
+if [ $? -ne 0 ]; then
+    echo "Smoke tests failed. Commit aborted."
+    exit 1
+fi

@@ -1,0 +1,124 @@
+import json
+import pytest
+import httpx
+import respx
+
+from lidl import client
+
+
+TICKET_LIST_RESPONSE = {
+    "tickets": [
+        {"id": "t-001", "date": "2024-05-10T09:00:00", "totalAmount": 1500.0},
+        {"id": "t-002", "date": "2024-04-01T11:00:00", "totalAmount": 800.0},
+    ],
+    "totalCount": 2,
+    "size": 100,
+}
+
+TICKET_DETAIL_001 = {
+    "id": "t-001",
+    "date": "2024-05-10T09:00:00",
+    "store": {"name": "LIDL Budapest", "address": "Kossuth u. 1"},
+    "totalAmount": 1500.0,
+    "currency": "HUF",
+    "itemsLine": [
+        {
+            "name": "Banana",
+            "quantity": 1.2,
+            "currentUnitPrice": 599.0,
+            "originalAmount": 718.8,
+            "taxGroupName": "27%",
+            "discounts": [],
+        },
+        {
+            "name": "Milk",
+            "quantity": 2.0,
+            "currentUnitPrice": 390.0,
+            "originalAmount": 780.0,
+            "taxGroupName": "5%",
+            "discounts": [{"amount": 50.0}],
+        },
+    ],
+}
+
+
+@pytest.fixture(autouse=True)
+def mock_token(monkeypatch):
+    monkeypatch.setattr("lidl.client.get_access_token", lambda: "test-token")
+    monkeypatch.setenv("LIDL_COUNTRY", "HU")
+
+
+class TestParseReceipt:
+    def test_extracts_fields(self):
+        receipt, items = client._parse_receipt(TICKET_DETAIL_001)
+        assert receipt["id"] == "t-001"
+        assert receipt["store_name"] == "LIDL Budapest"
+        assert receipt["total"] == 1500.0
+        assert receipt["currency"] == "HUF"
+
+    def test_extracts_line_items(self):
+        _, items = client._parse_receipt(TICKET_DETAIL_001)
+        assert len(items) == 2
+        banana = items[0]
+        assert banana["name"] == "Banana"
+        assert banana["quantity"] == pytest.approx(1.2)
+        assert banana["unit_price"] == pytest.approx(599.0)
+        assert banana["discount"] == 0
+
+    def test_extracts_discount(self):
+        _, items = client._parse_receipt(TICKET_DETAIL_001)
+        milk = items[1]
+        assert milk["discount"] == pytest.approx(50.0)
+
+    def test_handles_missing_store(self):
+        raw = {**TICKET_DETAIL_001, "store": {}}
+        receipt, _ = client._parse_receipt(raw)
+        assert receipt["store_name"] == ""
+
+    def test_handles_empty_items(self):
+        raw = {**TICKET_DETAIL_001, "itemsLine": []}
+        _, items = client._parse_receipt(raw)
+        assert items == []
+
+
+class TestListTickets:
+    @respx.mock
+    def test_returns_stubs(self):
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
+        )
+        from datetime import datetime, timezone, timedelta
+        # Use a far-back since so fixture dates (2024) are always included
+        since = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        stubs = client.list_tickets(since)
+        assert len(stubs) == 2
+        assert stubs[0]["id"] == "t-001"
+
+    @respx.mock
+    def test_raises_on_http_error(self):
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(401)
+        )
+        from datetime import datetime, timezone, timedelta
+        since = datetime.now(timezone.utc) - timedelta(days=730)
+        with pytest.raises(httpx.HTTPStatusError):
+            client.list_tickets(since)
+
+
+class TestGetTicket:
+    @respx.mock
+    def test_fetches_and_parses(self):
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/t-001").mock(
+            return_value=httpx.Response(200, json=TICKET_DETAIL_001)
+        )
+        receipt, items = client.get_ticket("t-001")
+        assert receipt["id"] == "t-001"
+        assert len(items) == 2
+
+    @respx.mock
+    def test_raises_on_not_found(self):
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/bad-id").mock(
+            return_value=httpx.Response(404)
+        )
+        with pytest.raises(httpx.HTTPStatusError):
+            client.get_ticket("bad-id")
