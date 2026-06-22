@@ -21,6 +21,7 @@ def _fmt(value: float) -> str:
     return f"{value:g}"
 
 
+@click.group()
 def cli():
     """Lidl Plus invoice tool — sync, search, and analyse your receipts."""
 
