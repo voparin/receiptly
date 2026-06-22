@@ -320,7 +320,7 @@ def stats_yoy():
 
 
 @cli.command()
-@click.option("--host", default="127.0.0.1", show_default=True, help="Bind host.")
+@click.option("--host", default="0.0.0.0", show_default=True, help="Bind host.")
 @click.option("--port", default=8000, show_default=True, help="Port to listen on.")
 def serve(host: str, port: int):
     """Start the web interface."""
