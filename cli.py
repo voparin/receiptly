@@ -152,9 +152,17 @@ def show(receipt_id: str):
     console.print(table)
 
 
-@cli.command()
+_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+
+@cli.group()
 def stats():
-    """Show purchase statistics."""
+    """Purchase statistics and analysis."""
+
+
+@stats.command("summary")
+def stats_summary():
+    """Overall summary: totals, top items."""
     from lidl import db
 
     s = db.stats(_db_path())
@@ -174,11 +182,141 @@ def stats():
         table.add_column("Item", style="bold")
         table.add_column("Times bought", justify="right")
         table.add_column("Total spent", justify="right", style="green")
-
         for item in s["top_items"]:
-            table.add_row(item["name"], str(item["times"]), _fmt(item['total_spent']))
-
+            table.add_row(item["name"], str(item["times"]), _fmt(item["total_spent"]))
         console.print(table)
+
+
+@stats.command("spending")
+def stats_spending():
+    """Monthly spend, day-of-week patterns, and store breakdown."""
+    from lidl import db
+
+    monthly = db.monthly_spend(_db_path())
+    if not monthly:
+        console.print("[yellow]No receipts cached. Run [bold]lidl sync[/bold] first.[/yellow]")
+        return
+
+    # Monthly spend table
+    table = Table(title="Monthly Spend", box=box.ROUNDED)
+    table.add_column("Month", style="bold")
+    table.add_column("Receipts", justify="right")
+    table.add_column("Spend", justify="right", style="green")
+    table.add_column("Avg basket", justify="right")
+    for r in monthly:
+        table.add_row(r["month"], str(r["receipts"]), _fmt(r["spend"]), _fmt(r["avg_basket"]))
+    console.print(table)
+    console.print()
+
+    # Day-of-week table
+    weekday_rows = db.spend_by_weekday(_db_path())
+    table = Table(title="Spend by Day of Week", box=box.ROUNDED)
+    table.add_column("Day", style="bold")
+    table.add_column("Receipts", justify="right")
+    table.add_column("Spend", justify="right", style="green")
+    table.add_column("Avg basket", justify="right")
+    for r in weekday_rows:
+        table.add_row(_WEEKDAYS[r["weekday"]], str(r["receipts"]), _fmt(r["spend"]), _fmt(r["avg_basket"]))
+    console.print(table)
+    console.print()
+
+    # Store breakdown
+    store_rows = db.spend_by_store(_db_path())
+    table = Table(title="Spend by Store", box=box.ROUNDED)
+    table.add_column("Store", style="bold")
+    table.add_column("Visits", justify="right")
+    table.add_column("Total spend", justify="right", style="green")
+    table.add_column("Avg basket", justify="right")
+    for r in store_rows:
+        table.add_row(r["store_name"] or "?", str(r["receipts"]), _fmt(r["spend"]), _fmt(r["avg_basket"]))
+    console.print(table)
+
+
+@stats.command("price-history")
+@click.argument("item")
+def stats_price_history(item: str):
+    """Show unit price over time for an item."""
+    from lidl import db
+
+    rows = db.price_history(item, _db_path())
+    if not rows:
+        console.print(f"[yellow]No purchases found matching[/yellow] [bold]{item!r}[/bold]")
+        return
+
+    table = Table(title=f"Price history for {item!r}", box=box.ROUNDED)
+    table.add_column("Date", style="dim")
+    table.add_column("Item", style="bold")
+    table.add_column("Qty", justify="right")
+    table.add_column("Unit price", justify="right", style="green")
+    table.add_column("Amount", justify="right")
+
+    prev_price = None
+    for r in rows:
+        price = r["unit_price"]
+        if prev_price is not None and price > prev_price:
+            price_str = f"[red]{_fmt(price)}[/red]"
+        elif prev_price is not None and price < prev_price:
+            price_str = f"[green]{_fmt(price)}[/green]"
+        else:
+            price_str = _fmt(price)
+        table.add_row(r["date"][:10], r["name"], f"{r['quantity']:g}", price_str, _fmt(r["amount"]))
+        prev_price = price
+
+    console.print(table)
+
+
+@stats.command("basket-pairs")
+@click.option("--min-support", default=5, show_default=True, help="Min times a pair must co-occur.")
+@click.option("--limit", default=20, show_default=True, help="Max pairs to show.")
+def stats_basket_pairs(min_support: int, limit: int):
+    """Show item pairs that are most often bought together."""
+    from lidl import db
+
+    pairs = db.basket_pairs(min_support=min_support, limit=limit, path=_db_path())
+    if not pairs:
+        console.print(f"[yellow]No pairs found with min-support {min_support}. Try a lower value.[/yellow]")
+        return
+
+    table = Table(title=f"Top item pairs (min {min_support} co-occurrences)", box=box.ROUNDED)
+    table.add_column("Item A", style="bold")
+    table.add_column("Item B", style="bold")
+    table.add_column("Times together", justify="right", style="green")
+    for r in pairs:
+        table.add_row(r["item_a"], r["item_b"], str(r["times"]))
+    console.print(table)
+
+
+@stats.command("yoy")
+def stats_yoy():
+    """Year-over-year spend comparison."""
+    from lidl import db
+
+    rows = db.yoy_spend(_db_path())
+    if not rows:
+        console.print("[yellow]No receipts cached. Run [bold]lidl sync[/bold] first.[/yellow]")
+        return
+
+    table = Table(title="Year-over-Year Spend", box=box.ROUNDED)
+    table.add_column("Year", style="bold")
+    table.add_column("Receipts", justify="right")
+    table.add_column("Total spend", justify="right", style="green")
+    table.add_column("Avg basket", justify="right")
+    table.add_column("vs prev year", justify="right")
+
+    prev_spend = None
+    for r in rows:
+        if prev_spend is not None:
+            diff = r["spend"] - prev_spend
+            pct = diff / prev_spend * 100
+            sign = "+" if diff >= 0 else ""
+            color = "red" if diff > 0 else "green"
+            vs = f"[{color}]{sign}{_fmt(diff)} ({sign}{pct:.1f}%)[/{color}]"
+        else:
+            vs = "—"
+        table.add_row(r["year"], str(r["receipts"]), _fmt(r["spend"]), _fmt(r["avg_basket"]), vs)
+        prev_spend = r["spend"]
+
+    console.print(table)
 
 
 @cli.command()

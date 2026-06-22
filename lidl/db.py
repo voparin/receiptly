@@ -110,6 +110,98 @@ def receipt_count(path: str | None = None) -> int:
         return db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
 
 
+def monthly_spend(path: str | None = None) -> list[dict]:
+    """Spend and receipt count per calendar month, oldest first."""
+    with _conn(path) as db:
+        rows = db.execute(
+            """SELECT strftime('%Y-%m', date) AS month,
+                      COUNT(*) AS receipts,
+                      SUM(total) AS spend,
+                      AVG(total) AS avg_basket
+               FROM receipts
+               GROUP BY month
+               ORDER BY month"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def spend_by_weekday(path: str | None = None) -> list[dict]:
+    """Spend and receipt count by day of week (0=Sunday … 6=Saturday)."""
+    with _conn(path) as db:
+        rows = db.execute(
+            """SELECT CAST(strftime('%w', date) AS INTEGER) AS weekday,
+                      COUNT(*) AS receipts,
+                      SUM(total) AS spend,
+                      AVG(total) AS avg_basket
+               FROM receipts
+               GROUP BY weekday
+               ORDER BY weekday"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def spend_by_store(path: str | None = None) -> list[dict]:
+    """Total spend, receipt count and avg basket per store, sorted by spend desc."""
+    with _conn(path) as db:
+        rows = db.execute(
+            """SELECT store_name,
+                      COUNT(*) AS receipts,
+                      SUM(total) AS spend,
+                      AVG(total) AS avg_basket
+               FROM receipts
+               GROUP BY store_name
+               ORDER BY spend DESC"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def price_history(query: str, path: str | None = None) -> list[dict]:
+    """Unit price over time for items matching query, oldest first."""
+    with _conn(path) as db:
+        rows = db.execute(
+            """SELECT r.date, li.name, li.unit_price, li.quantity, li.amount
+               FROM line_items li
+               JOIN receipts r ON r.id = li.receipt_id
+               WHERE li.name LIKE ? COLLATE NOCASE
+               ORDER BY r.date ASC""",
+            (f"%{query}%",),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def basket_pairs(min_support: int = 5, limit: int = 20, path: str | None = None) -> list[dict]:
+    """Item pairs that appear together most often on the same receipt."""
+    with _conn(path) as db:
+        rows = db.execute(
+            """SELECT a.name AS item_a, b.name AS item_b, COUNT(*) AS times
+               FROM line_items a
+               JOIN line_items b
+                 ON a.receipt_id = b.receipt_id
+                AND a.name < b.name COLLATE NOCASE
+               GROUP BY a.name COLLATE NOCASE, b.name COLLATE NOCASE
+               HAVING times >= ?
+               ORDER BY times DESC
+               LIMIT ?""",
+            (min_support, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def yoy_spend(path: str | None = None) -> list[dict]:
+    """Spend, receipt count and avg basket per calendar year, oldest first."""
+    with _conn(path) as db:
+        rows = db.execute(
+            """SELECT strftime('%Y', date) AS year,
+                      COUNT(*) AS receipts,
+                      SUM(total) AS spend,
+                      AVG(total) AS avg_basket
+               FROM receipts
+               GROUP BY year
+               ORDER BY year"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def stats(path: str | None = None) -> dict:
     with _conn(path) as db:
         total_receipts = db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
