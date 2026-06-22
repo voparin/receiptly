@@ -319,8 +319,47 @@ def stats_yoy():
     console.print(table)
 
 
-@cli.command()
-@click.option("--host", default="0.0.0.0", show_default=True, help="Bind host.")
+@cli.command("items")
+@click.option("--sort", default="times", type=click.Choice(["times", "spent"]), show_default=True,
+              help="Sort by times bought or total spent.")
+@click.option("--limit", default=None, type=int, help="Max rows (default: all).")
+def items_list(sort: str, limit: int | None):
+    """List all items sorted by times bought or total spent."""
+    from lidl import db
+
+    rows = db.list_items(sort=sort)
+    if not rows:
+        console.print("[yellow]No items cached. Run [bold]lidl sync[/bold] first.[/yellow]")
+        return
+
+    if limit:
+        rows = rows[:limit]
+
+    sort_label = "times bought" if sort == "times" else "total spent"
+    table = Table(title=f"All items — sorted by {sort_label} ({len(rows)})", box=box.ROUNDED)
+    table.add_column("#", style="dim", justify="right")
+    table.add_column("Item", style="bold")
+    table.add_column("Times", justify="right")
+    table.add_column("Total spent", justify="right", style="green")
+    table.add_column("Avg price", justify="right")
+    table.add_column("Min price", justify="right", style="dim")
+    table.add_column("Max price", justify="right", style="dim")
+
+    for i, r in enumerate(rows, 1):
+        table.add_row(
+            str(i),
+            r["name"],
+            str(r["times"]),
+            _fmt(r["total_spent"]),
+            _fmt(r["avg_price"]),
+            _fmt(r["min_price"]),
+            _fmt(r["max_price"]),
+        )
+
+    console.print(table)
+
+
+, show_default=True, help="Bind host.")
 @click.option("--port", default=8000, show_default=True, help="Port to listen on.")
 def serve(host: str, port: int):
     """Start the web interface."""

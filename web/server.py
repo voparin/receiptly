@@ -82,6 +82,16 @@ async def receipt_detail(receipt_id: str):
                    items=[dict(i) for i in items])
 
 
+# ── Items list ────────────────────────────────────────────────────────────────
+
+@app.get("/items", response_class=HTMLResponse)
+async def items(sort: str = "times"):
+    if sort not in ("times", "spent"):
+        sort = "times"
+    rows = _db().list_items(sort=sort)
+    return _render("items.html", path="/items", rows=rows, sort=sort)
+
+
 # ── Stats ─────────────────────────────────────────────────────────────────────
 
 @app.get("/stats/spending", response_class=HTMLResponse)

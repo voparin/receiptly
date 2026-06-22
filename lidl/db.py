@@ -123,6 +123,26 @@ def list_receipts(page: int = 1, size: int = 50, path: str | None = None) -> tup
     return [dict(r) for r in rows], total
 
 
+def list_items(sort: str = "times", path: str | None = None) -> list[dict]:
+    """All distinct items with purchase count and total spent.
+    sort: 'times' | 'spent'
+    """
+    order = "times DESC" if sort == "times" else "total_spent DESC"
+    with _conn(path) as db:
+        rows = db.execute(
+            f"""SELECT name,
+                       COUNT(*) AS times,
+                       SUM(amount) AS total_spent,
+                       AVG(unit_price) AS avg_price,
+                       MIN(unit_price) AS min_price,
+                       MAX(unit_price) AS max_price
+                FROM line_items
+                GROUP BY name COLLATE NOCASE
+                ORDER BY {order}"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def monthly_spend(path: str | None = None) -> list[dict]:
     """Spend and receipt count per calendar month, oldest first."""
     with _conn(path) as db:
