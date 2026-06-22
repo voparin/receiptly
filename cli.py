@@ -17,8 +17,10 @@ def _db_path() -> str:
 
 
 def _fmt(value: float) -> str:
-    """Format a number dropping unnecessary decimal zeros."""
-    return f"{value:g}"
+    """Format a number with thousands separator, dropping unnecessary decimals."""
+    if value == int(value):
+        return f"{int(value):,}"
+    return f"{value:,.2f}"
 
 
 @click.group()
