@@ -16,7 +16,11 @@ def _db_path() -> str:
     return os.getenv("LIDL_DB_PATH", "lidl.db")
 
 
-@click.group()
+def _fmt(value: float) -> str:
+    """Format a number dropping unnecessary decimal zeros."""
+    return f"{value:g}"
+
+
 def cli():
     """Lidl Plus invoice tool — sync, search, and analyse your receipts."""
 
@@ -95,9 +99,9 @@ def search(query: str, limit: int):
             date,
             r.get("store_name", ""),
             r["name"],
-            f"{r['quantity']:.2f}",
-            f"{r['unit_price']:.2f} {currency}",
-            f"{r['amount']:.2f} {currency}",
+            f"{r['quantity']:g}",
+            f"{_fmt(r['unit_price'])} {currency}",
+            f"{_fmt(r['amount'])} {currency}",
             r["receipt_id"],
         )
 
@@ -120,7 +124,7 @@ def show(receipt_id: str):
     console.print(f"\n[bold]Receipt {receipt['id']}[/bold]")
     console.print(f"  Date:     {receipt['date']}")
     console.print(f"  Store:    {receipt['store_name']} — {receipt['store_address']}")
-    console.print(f"  Total:    [green bold]{receipt['total']:.2f} {currency}[/green bold]")
+    console.print(f"  Total:    [green bold]{_fmt(receipt['total'])} {currency}[/green bold]")
     console.print()
 
     table = Table(box=box.SIMPLE, show_header=True)
@@ -132,12 +136,12 @@ def show(receipt_id: str):
     table.add_column("Discount", justify="right", style="yellow")
 
     for item in items:
-        disc = f"-{item['discount']:.2f}" if item["discount"] else ""
+        disc = f"-{_fmt(item['discount'])}" if item["discount"] else ""
         table.add_row(
             item["name"],
-            f"{item['quantity']:.2f}",
-            f"{item['unit_price']:.2f} {currency}",
-            f"{item['amount']:.2f} {currency}",
+            f"{item['quantity']:g}",
+            f"{_fmt(item['unit_price'])} {currency}",
+            f"{_fmt(item['amount'])} {currency}",
             item["tax_group"] or "",
             disc,
         )
@@ -158,7 +162,7 @@ def stats():
 
     console.print(f"\n[bold]Purchase Summary[/bold]")
     console.print(f"  Receipts:     {s['total_receipts']}")
-    console.print(f"  Total spend:  [green bold]{s['total_spend']:.2f}[/green bold]")
+    console.print(f"  Total spend:  [green bold]{_fmt(s['total_spend'])}[/green bold]")
     console.print(f"  Date range:   {s['earliest'][:10] if s['earliest'] else '?'} → {s['latest'][:10] if s['latest'] else '?'}")
     console.print()
 
@@ -169,7 +173,7 @@ def stats():
         table.add_column("Total spent", justify="right", style="green")
 
         for item in s["top_items"]:
-            table.add_row(item["name"], str(item["times"]), f"{item['total_spent']:.2f}")
+            table.add_row(item["name"], str(item["times"]), _fmt(item['total_spent']))
 
         console.print(table)
 
