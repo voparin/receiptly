@@ -110,6 +110,19 @@ def receipt_count(path: str | None = None) -> int:
         return db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
 
 
+def list_receipts(page: int = 1, size: int = 50, path: str | None = None) -> tuple[list[dict], int]:
+    """Paginated receipts ordered by date desc. Returns (rows, total_count)."""
+    offset = (page - 1) * size
+    with _conn(path) as db:
+        total = db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
+        rows = db.execute(
+            """SELECT id, date, store_name, store_address, total, currency
+               FROM receipts ORDER BY date DESC LIMIT ? OFFSET ?""",
+            (size, offset),
+        ).fetchall()
+    return [dict(r) for r in rows], total
+
+
 def monthly_spend(path: str | None = None) -> list[dict]:
     """Spend and receipt count per calendar month, oldest first."""
     with _conn(path) as db:

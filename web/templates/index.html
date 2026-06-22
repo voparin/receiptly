@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Lidl Invoices{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+
+<div class="cards">
+  <div class="card">
+    <div class="card-label">Receipts</div>
+    <div class="card-value">{{ stats.total_receipts }}</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Total spend</div>
+    <div class="card-value">{{ fmt(stats.total_spend) }} Ft</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Since</div>
+    <div class="card-value" style="font-size:18px">{{ stats.earliest[:10] if stats.earliest else '—' }}</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Latest</div>
+    <div class="card-value" style="font-size:18px">{{ stats.latest[:10] if stats.latest else '—' }}</div>
+  </div>
+</div>
+
+<form class="search-form" method="get" action="/search">
+  <input class="search-input" name="q" placeholder="Search items… e.g. kifli, banán" autofocus>
+  <button class="btn" type="submit">Search</button>
+</form>
+
+{% if stats.top_items %}
+<div class="section">
+  <div class="section-title">Top 10 most purchased items</div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th>Item</th>
+        <th class="r">Times bought</th>
+        <th class="r">Total spent (Ft)</th>
+      </tr></thead>
+      <tbody>
+        {% for item in stats.top_items %}
+        <tr>
+          <td><a href="/search?q={{ item.name | urlencode }}">{{ item.name }}</a></td>
+          <td class="r">{{ item.times }}</td>
+          <td class="r green">{{ fmt(item.total_spent) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

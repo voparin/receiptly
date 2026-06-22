@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Search — Lidl Invoices{% endblock %}
+{% block content %}
+<h1>Search</h1>
+
+<form class="search-form" method="get" action="/search">
+  <input class="search-input" name="q" value="{{ q }}" placeholder="Item name… e.g. kifli" autofocus>
+  <button class="btn" type="submit">Search</button>
+</form>
+
+{% if q and not results %}
+  <div class="empty">No results for <strong>{{ q }}</strong></div>
+{% elif results %}
+<div class="section-title">{{ results | length }} result{{ 's' if results | length != 1 }} for "{{ q }}"</div>
+<div class="table-wrap">
+  <table>
+    <thead><tr>
+      <th>Date</th>
+      <th>Store</th>
+      <th>Item</th>
+      <th class="r">Qty</th>
+      <th class="r">Unit price</th>
+      <th class="r">Amount</th>
+      <th>Receipt</th>
+    </tr></thead>
+    <tbody>
+      {% for r in results %}
+      <tr>
+        <td class="muted">{{ r.date[:10] }}</td>
+        <td>{{ r.store_name or '—' }}</td>
+        <td><strong>{{ r.name }}</strong></td>
+        <td class="r">{{ r.quantity | round(3) | string | replace('.0', '') }}</td>
+        <td class="r">{{ fmt(r.unit_price) }} {{ r.currency }}</td>
+        <td class="r green">{{ fmt(r.amount) }} {{ r.currency }}</td>
+        <td class="muted"><a href="/receipts/{{ r.receipt_id }}">{{ r.receipt_id[-8:] }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

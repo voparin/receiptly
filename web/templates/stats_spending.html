@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Spending — Lidl Invoices{% endblock %}
+{% block content %}
+<h1>Spending patterns</h1>
+
+<div class="section">
+  <div class="section-title">Monthly spend</div>
+  <div class="chart-wrap">
+    <canvas id="monthlyChart"></canvas>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title">By day of week</div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th>Day</th>
+        <th class="r">Visits</th>
+        <th class="r">Total spend (Ft)</th>
+        <th class="r">Avg basket (Ft)</th>
+      </tr></thead>
+      <tbody>
+        {% for r in weekday %}
+        <tr>
+          <td><strong>{{ r.day }}</strong></td>
+          <td class="r">{{ r.receipts }}</td>
+          <td class="r green">{{ fmt(r.spend) }}</td>
+          <td class="r">{{ fmt(r.avg_basket) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-title">By store</div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th>Store</th>
+        <th class="r">Visits</th>
+        <th class="r">Total spend (Ft)</th>
+        <th class="r">Avg basket (Ft)</th>
+      </tr></thead>
+      <tbody>
+        {% for r in stores %}
+        <tr>
+          <td>{{ r.store_name or '—' }}</td>
+          <td class="r">{{ r.receipts }}</td>
+          <td class="r green">{{ fmt(r.spend) }}</td>
+          <td class="r">{{ fmt(r.avg_basket) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const d = {{ monthly_json | safe }};
+new Chart(document.getElementById('monthlyChart'), {
+  type: 'bar',
+  data: {
+    labels: d.labels,
+    datasets: [{
+      label: 'Spend (Ft)',
+      data: d.spend,
+      backgroundColor: 'rgba(79,142,247,0.7)',
+      borderColor: 'rgba(79,142,247,1)',
+      borderWidth: 1,
+    }, {
+      label: 'Avg basket (Ft)',
+      data: d.avg,
+      type: 'line',
+      borderColor: 'rgba(52,211,153,0.9)',
+      backgroundColor: 'transparent',
+      pointRadius: 3,
+      tension: 0.3,
+      yAxisID: 'y2',
+    }]
+  },
+  options: {
+    responsive: true,
+    interaction: { mode: 'index' },
+    plugins: { legend: { labels: { color: '#8892aa' } } },
+    scales: {
+      x: { ticks: { color: '#8892aa', maxTicksLimit: 24 }, grid: { color: '#2e3350' } },
+      y: { ticks: { color: '#8892aa' }, grid: { color: '#2e3350' } },
+      y2: { position: 'right', ticks: { color: '#34d399' }, grid: { drawOnChartArea: false } },
+    }
+  }
+});
+</script>
+{% endblock %}

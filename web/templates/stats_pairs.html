@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Basket pairs — Lidl Invoices{% endblock %}
+{% block content %}
+<h1>Basket pairs</h1>
+
+<form class="search-form" method="get" action="/stats/pairs" style="max-width:320px">
+  <label style="color:var(--muted);font-size:13px;white-space:nowrap;align-self:center">Min co-occurrences:</label>
+  <input class="search-input" type="number" name="min_support" value="{{ min_support }}" min="1" style="max-width:80px">
+  <button class="btn" type="submit">Apply</button>
+</form>
+
+{% if not pairs %}
+  <div class="empty">No pairs found with min-support {{ min_support }}. Try a lower value.</div>
+{% else %}
+<div class="section-title">{{ pairs | length }} pair{{ 's' if pairs | length != 1 }} bought together ≥ {{ min_support }} times</div>
+<div class="table-wrap">
+  <table>
+    <thead><tr>
+      <th>Item A</th>
+      <th>Item B</th>
+      <th class="r">Times together</th>
+    </tr></thead>
+    <tbody>
+      {% for r in pairs %}
+      <tr>
+        <td><a href="/search?q={{ r.item_a | urlencode }}">{{ r.item_a }}</a></td>
+        <td><a href="/search?q={{ r.item_b | urlencode }}">{{ r.item_b }}</a></td>
+        <td class="r green">{{ r.times }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

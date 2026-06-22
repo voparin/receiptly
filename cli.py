@@ -320,6 +320,16 @@ def stats_yoy():
 
 
 @cli.command()
+@click.option("--host", default="127.0.0.1", show_default=True, help="Bind host.")
+@click.option("--port", default=8000, show_default=True, help="Port to listen on.")
+def serve(host: str, port: int):
+    """Start the web interface."""
+    import uvicorn
+    console.print(f"[bold]Starting web interface at[/bold] http://{host}:{port}")
+    uvicorn.run("web.server:app", host=host, port=port, reload=False)
+
+
+@cli.command()
 def login():
     """Perform interactive login (opens browser for SMS 2FA)."""
     from lidl.auth import login_interactive

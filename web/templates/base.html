@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Lidl Invoices{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<nav>
+  <span class="nav-brand">🛒 Lidl</span>
+  <a href="/" class="nav-link {% if path == '/' %}active{% endif %}">Dashboard</a>
+  <a href="/search" class="nav-link {% if path == '/search' %}active{% endif %}">Search</a>
+  <a href="/receipts" class="nav-link {% if path.startswith('/receipts') %}active{% endif %}">Receipts</a>
+  <div class="nav-dropdown">
+    <a href="/stats/spending" class="nav-link {% if path.startswith('/stats') %}active{% endif %}">Stats ▾</a>
+    <div class="nav-dropdown-menu">
+      <a href="/stats/spending">Spending</a>
+      <a href="/stats/price">Price history</a>
+      <a href="/stats/pairs">Basket pairs</a>
+      <a href="/stats/yoy">Year-over-year</a>
+    </div>
+  </div>
+  <div class="nav-spacer"></div>
+  <form method="post" action="/sync" style="display:inline">
+    <button class="btn-sync" type="submit" {% if sync_status is defined and sync_status.running %}disabled{% endif %}>
+      {% if sync_status is defined and sync_status.running %}Syncing…{% else %}Sync{% endif %}
+    </button>
+  </form>
+</nav>
+
+<div class="page">
+  {% if syncing %}
+  <div class="flash">Sync started — running in the background.</div>
+  {% endif %}
+  {% block content %}{% endblock %}
+</div>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

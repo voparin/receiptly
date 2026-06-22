@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Year-over-year — Lidl Invoices{% endblock %}
+{% block content %}
+<h1>Year-over-year</h1>
+
+<div class="chart-wrap">
+  <canvas id="yoyChart"></canvas>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr>
+      <th>Year</th>
+      <th class="r">Receipts</th>
+      <th class="r">Total spend (Ft)</th>
+      <th class="r">Avg basket (Ft)</th>
+      <th class="r">vs prev year</th>
+    </tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><strong>{{ r.year }}</strong></td>
+        <td class="r">{{ r.receipts }}</td>
+        <td class="r green">{{ fmt(r.spend) }}</td>
+        <td class="r">{{ fmt(r.avg_basket) }}</td>
+        <td class="r">
+          {% if r.diff is not none %}
+            {% if r.diff > 0 %}
+              <span class="up">+{{ fmt(r.diff) }} (+{{ "%.1f"|format(r.pct) }}%)</span>
+            {% else %}
+              <span class="down">{{ fmt(r.diff) }} ({{ "%.1f"|format(r.pct) }}%)</span>
+            {% endif %}
+          {% else %}
+            <span class="muted">—</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const d = {{ yoy_json | safe }};
+new Chart(document.getElementById('yoyChart'), {
+  type: 'bar',
+  data: {
+    labels: d.labels,
+    datasets: [{
+      label: 'Total spend (Ft)',
+      data: d.spend,
+      backgroundColor: 'rgba(79,142,247,0.7)',
+      borderColor: 'rgba(79,142,247,1)',
+      borderWidth: 1,
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { labels: { color: '#8892aa' } } },
+    scales: {
+      x: { ticks: { color: '#8892aa' }, grid: { color: '#2e3350' } },
+      y: { ticks: { color: '#8892aa' }, grid: { color: '#2e3350' } },
+    }
+  }
+});
+</script>
+{% endblock %}
