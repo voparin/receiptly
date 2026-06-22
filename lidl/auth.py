@@ -20,7 +20,7 @@ _APP_HEADERS = {
     "App-Version": "24.14.0",
     "Operating-System": "iOS",
     "App-Identifier": "com.lidl.eci.lidl.plus",
-    "Accept-Language": "en-US",
+    "Accept-Language": "en",
 }
 
 

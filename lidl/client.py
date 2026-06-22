@@ -1,6 +1,8 @@
 import os
+import re
 import time
 from datetime import datetime, timezone, timedelta
+from html import unescape
 
 import httpx
 
@@ -21,16 +23,93 @@ def _headers() -> dict:
     }
 
 
+def _hu_price(s: str) -> float:
+    """Convert Hungarian price string '1 700' or '425,00' to float."""
+    return float(s.replace("\xa0", "").replace(" ", "").replace(",", "."))
+
+
+def _parse_html_items(html: str) -> list[dict]:
+    """Parse line items from Hungarian HTML receipt."""
+    # Each item appears in two spans with the same art-id; only keep the
+    # summary line (the one WITHOUT data-art-quantity, or if both have it,
+    # deduplicate by art-id keeping the last occurrence which has the total).
+    seen: dict[str, dict] = {}
+
+    for m in re.finditer(
+        r'<span[^>]+class="article"([^>]*)>([^<]*)</span>', html
+    ):
+        attrs_str, text = m.group(1), unescape(m.group(2))
+
+        def attr(name: str) -> str:
+            a = re.search(rf'{name}="([^"]*)"', attrs_str)
+            return a.group(1) if a else ""
+
+        art_id = attr("data-art-id")
+        description = unescape(attr("data-art-description"))
+        unit_price_str = attr("data-unit-price")
+        quantity_str = attr("data-art-quantity")
+        tax_type = attr("data-tax-type")
+
+        if not art_id or not description:
+            continue
+
+        unit_price = _hu_price(unit_price_str) if unit_price_str else 0.0
+        quantity = float(quantity_str.replace(",", ".")) if quantity_str else 1.0
+
+        # Parse total amount from visible text: last number before "  X00" tax code
+        # Format: "ITEM NAME   1 700  C00" — tax code is a letter + exactly 2 digits
+        amount = 0.0
+        amount_match = re.search(r"([\d][\d\xa0 ]*(?:,\d+)?)\s{2,}[A-Z]\d{2}\s*$", text.strip())
+        if amount_match:
+            try:
+                amount = _hu_price(amount_match.group(1).strip())
+            except ValueError:
+                pass
+
+        # Sanity check: amount should be close to unit_price * quantity
+        expected = unit_price * quantity
+        if expected > 0 and (amount <= 0 or amount > expected * 10):
+            amount = expected
+
+        item = {
+            "name": description,
+            "quantity": quantity,
+            "unit_price": unit_price,
+            "amount": amount if amount else unit_price * quantity,
+            "tax_group": tax_type,
+            "discount": 0.0,
+        }
+        # Last span for this art_id wins (the total-line span)
+        seen[art_id] = item
+
+    return list(seen.values())
+
+
 def _parse_receipt(raw: dict) -> tuple[dict, list[dict]]:
+    # currency is either a string or {"code": "HUF", "symbol": "Ft"}
+    currency_field = raw.get("currency", "")
+    if isinstance(currency_field, dict):
+        currency = currency_field.get("code", "")
+    else:
+        currency = currency_field or ""
+
+    store = raw.get("store") or {}
     receipt = {
         "id": raw["id"],
         "date": raw.get("date", raw.get("receiptDate", "")),
-        "store_name": raw.get("store", {}).get("name", ""),
-        "store_address": raw.get("store", {}).get("address", ""),
+        "store_name": store.get("name", ""),
+        "store_address": store.get("address", ""),
         "total": float(raw.get("totalAmount", 0) or 0),
-        "currency": raw.get("currency", ""),
+        "currency": currency or raw.get("currencyCode", "HUF"),
     }
 
+    # HTML receipt (Hungary)
+    html = raw.get("htmlPrintedReceipt", "")
+    if html:
+        items = _parse_html_items(html)
+        return receipt, items
+
+    # JSON receipt (other countries)
     items = []
     for li in raw.get("itemsLine", []):
         discount = sum(
