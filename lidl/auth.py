@@ -13,7 +13,7 @@ _TOKEN_URL = "https://accounts.lidl.com/connect/token"
 _AUTH_URL = "https://accounts.lidl.com/connect/authorize"
 _CLIENT_ID = "LidlPlusNativeClient"
 _REDIRECT_URI = "com.lidlplus.app://callback"
-_SCOPE = "openid profile email offline_access lpprofile lpbadge lptransaction"
+_SCOPE = "openid profile offline_access lpprofile lpapis"
 
 # Headers that mimic the iOS app
 _APP_HEADERS = {
@@ -87,17 +87,22 @@ def login_interactive() -> str:
 
     verifier, challenge = _pkce_pair()
     state = secrets.token_urlsafe(16)
+    country = os.getenv("LIDL_COUNTRY", "HU").upper()
+    language = os.getenv("LIDL_LANGUAGE", "en")
 
-    auth_url = (
-        f"{_AUTH_URL}"
-        f"?client_id={_CLIENT_ID}"
-        f"&redirect_uri={_REDIRECT_URI}"
-        f"&response_type=code"
-        f"&scope={_SCOPE.replace(' ', '%20')}"
-        f"&code_challenge={challenge}"
-        f"&code_challenge_method=S256"
-        f"&state={state}"
-    )
+    from urllib.parse import urlencode
+    params = urlencode({
+        "client_id": _CLIENT_ID,
+        "redirect_uri": _REDIRECT_URI,
+        "response_type": "code",
+        "scope": _SCOPE,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": state,
+        "Country": country,
+        "language": f"{language}-{country}",
+    })
+    auth_url = f"{_AUTH_URL}?{params}"
 
     code = None
 
