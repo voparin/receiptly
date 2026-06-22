@@ -1,7 +1,7 @@
 import os
 import re
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from html import unescape
 
 import httpx
@@ -133,17 +133,14 @@ def _parse_receipt(raw: dict) -> tuple[dict, list[dict]]:
 
 
 def list_tickets(since: datetime | None = None, page_size: int = _PAGE_SIZE) -> list[dict]:
-    """Fetch all receipt stubs from the API (paginated)."""
-    if since is None:
-        since = datetime.now(timezone.utc) - timedelta(days=730)  # 2 years
-
+    """Fetch all receipt stubs from the API (paginated). Pass since=None for full history."""
     country = _country()
     all_tickets = []
     page = 1
 
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30) as http:
         while True:
-            resp = client.get(
+            resp = http.get(
                 f"{_TICKETS_BASE}/v2/{country}/tickets",
                 headers=_headers(),
                 params={"pageNumber": page, "pageSize": page_size},
@@ -155,23 +152,23 @@ def list_tickets(since: datetime | None = None, page_size: int = _PAGE_SIZE) -> 
             total = int(data.get("totalCount", 0))
 
             for t in tickets:
-                ticket_date_str = t.get("date", t.get("receiptDate", ""))
-                if ticket_date_str:
-                    try:
-                        ticket_date = datetime.fromisoformat(ticket_date_str.replace("Z", "+00:00"))
-                        if ticket_date.tzinfo is None:
-                            ticket_date = ticket_date.replace(tzinfo=timezone.utc)
-                        # since is always UTC-aware; stop paginating once dates go older
-                        if since.tzinfo is not None and ticket_date < since:
-                            return all_tickets
-                    except ValueError:
-                        pass
+                if since is not None:
+                    ticket_date_str = t.get("date", t.get("receiptDate", ""))
+                    if ticket_date_str:
+                        try:
+                            ticket_date = datetime.fromisoformat(ticket_date_str.replace("Z", "+00:00"))
+                            if ticket_date.tzinfo is None:
+                                ticket_date = ticket_date.replace(tzinfo=timezone.utc)
+                            if ticket_date < since:
+                                return all_tickets
+                        except ValueError:
+                            pass
                 all_tickets.append(t)
 
             if len(all_tickets) >= total or not tickets:
                 break
             page += 1
-            time.sleep(0.3)  # be polite
+            time.sleep(0.3)
 
     return all_tickets
 

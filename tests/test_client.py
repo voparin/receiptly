@@ -83,15 +83,34 @@ class TestParseReceipt:
 
 class TestListTickets:
     @respx.mock
-    def test_returns_stubs(self):
+    def test_returns_stubs_with_since(self):
         respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
             return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
         )
-        from datetime import datetime, timezone, timedelta
-        # Use a far-back since so fixture dates (2024) are always included
+        from datetime import datetime, timezone
         since = datetime(2020, 1, 1, tzinfo=timezone.utc)
         stubs = client.list_tickets(since)
         assert len(stubs) == 2
+        assert stubs[0]["id"] == "t-001"
+
+    @respx.mock
+    def test_returns_all_stubs_without_since(self):
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
+        )
+        stubs = client.list_tickets()  # since=None — fetch everything
+        assert len(stubs) == 2
+
+    @respx.mock
+    def test_stops_at_since_cutoff(self):
+        # t-002 date is 2024-04-01, cutoff is 2024-05-01 — should only return t-001
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
+        )
+        from datetime import datetime, timezone
+        since = datetime(2024, 5, 1, tzinfo=timezone.utc)
+        stubs = client.list_tickets(since)
+        assert len(stubs) == 1
         assert stubs[0]["id"] == "t-001"
 
     @respx.mock

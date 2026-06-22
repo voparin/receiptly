@@ -22,16 +22,18 @@ def cli():
 
 
 @cli.command()
-@click.option("--days", default=730, show_default=True, help="How many days back to sync.")
+@click.option("--days", default=None, type=int, show_default=True,
+              help="How many days back to sync. Omit to fetch all available history.")
 @click.option("--force", is_flag=True, help="Re-fetch even if already cached.")
-def sync(days: int, force: bool):
+def sync(days: int | None, force: bool):
     """Fetch receipts from Lidl Plus and store in local database."""
     from lidl import client, db
 
     db.init(_db_path())
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
+    since_label = since.date() if since else "the beginning"
 
-    console.print(f"[bold]Syncing receipts since[/bold] {since.date()} …")
+    console.print(f"[bold]Syncing receipts since[/bold] {since_label} …")
 
     with console.status("[cyan]Fetching receipt list…") as status:
         try:
