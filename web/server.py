@@ -85,11 +85,13 @@ async def receipt_detail(receipt_id: str):
 # ── Items list ────────────────────────────────────────────────────────────────
 
 @app.get("/items", response_class=HTMLResponse)
-async def items(sort: str = "times"):
+async def items(sort: str = "times", dir: str = "desc"):
     if sort not in ("times", "spent", "name", "avg", "min", "max"):
         sort = "times"
-    rows = _db().list_items(sort=sort)
-    return _render("items.html", path="/items", rows=rows, sort=sort)
+    if dir not in ("asc", "desc"):
+        dir = "desc"
+    rows = _db().list_items(sort=sort, direction=dir)
+    return _render("items.html", path="/items", rows=rows, sort=sort, dir=dir)
 
 
 # ── Stats ─────────────────────────────────────────────────────────────────────

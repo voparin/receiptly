@@ -123,19 +123,22 @@ def list_receipts(page: int = 1, size: int = 50, path: str | None = None) -> tup
     return [dict(r) for r in rows], total
 
 
-def list_items(sort: str = "times", path: str | None = None) -> list[dict]:
+def list_items(sort: str = "times", direction: str = "desc", path: str | None = None) -> list[dict]:
     """All distinct items with purchase count and total spent.
     sort: 'times' | 'spent' | 'name' | 'avg' | 'min' | 'max'
+    direction: 'asc' | 'desc'
     """
-    _order = {
-        "times": "times DESC",
-        "spent": "total_spent DESC",
-        "name":  "name COLLATE NOCASE ASC",
-        "avg":   "avg_price DESC",
-        "min":   "min_price ASC",
-        "max":   "max_price DESC",
+    _col = {
+        "times": "times",
+        "spent": "total_spent",
+        "name":  "name",
+        "avg":   "avg_price",
+        "min":   "min_price",
+        "max":   "max_price",
     }
-    order = _order.get(sort, "times DESC")
+    col = _col.get(sort, "times")
+    dir_ = "ASC" if direction == "asc" else "DESC"
+    collate = " COLLATE NOCASE" if col == "name" else ""
     with _conn(path) as db:
         rows = db.execute(
             f"""SELECT name,
@@ -146,7 +149,7 @@ def list_items(sort: str = "times", path: str | None = None) -> list[dict]:
                        MAX(unit_price) AS max_price
                 FROM line_items
                 GROUP BY name COLLATE NOCASE
-                ORDER BY {order}"""
+                ORDER BY {col}{collate} {dir_}"""
         ).fetchall()
     return [dict(r) for r in rows]
 

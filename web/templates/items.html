@@ -8,20 +8,23 @@
   <table>
     <thead><tr>
       {% set cols = [
-        ("name",  "Item",            ""),
-        ("times", "Times bought",    "r"),
-        ("spent", "Total spent (Ft)","r"),
-        ("avg",   "Avg price (Ft)",  "r"),
-        ("min",   "Min price",       "r"),
-        ("max",   "Max price",       "r"),
+        ("name",  "Item",             ""),
+        ("times", "Times bought",     "r"),
+        ("spent", "Total spent (Ft)", "r"),
+        ("avg",   "Avg price (Ft)",   "r"),
+        ("min",   "Min price",        "r"),
+        ("max",   "Max price",        "r"),
       ] %}
       {% for key, label, align in cols %}
-      <th class="{{ align }}">
-        <a href="/items?sort={{ key }}"
-           style="color:{% if sort == key %}var(--text){% else %}var(--muted){% endif %};text-decoration:none;white-space:nowrap">
-          {{ label }}{% if sort == key %} ▾{% endif %}
-        </a>
-      </th>
+        {% set active = (sort == key) %}
+        {% set next_dir = "asc" if (active and dir == "desc") else "desc" %}
+        {% set indicator = " ▾" if (active and dir == "desc") else (" ▴" if (active and dir == "asc") else "") %}
+        <th class="{{ align }}">
+          <a href="/items?sort={{ key }}&dir={{ next_dir }}"
+             style="color:{% if active %}var(--text){% else %}var(--muted){% endif %};text-decoration:none;white-space:nowrap">
+            {{ label }}{{ indicator }}
+          </a>
+        </th>
       {% endfor %}
     </tr></thead>
     <tbody>
