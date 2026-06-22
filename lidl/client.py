@@ -30,19 +30,26 @@ def _hu_price(s: str) -> float:
 
 def _parse_html_items(html: str) -> list[dict]:
     """Parse line items from Hungarian HTML receipt."""
-    # Each item appears in two spans with the same art-id; only keep the
-    # summary line (the one WITHOUT data-art-quantity, or if both have it,
-    # deduplicate by art-id keeping the last occurrence which has the total).
-    seen: dict[str, dict] = {}
+    # Each item appears in two spans with the same art-id:
+    #   1. Detail span: "  0,500 kg  *  699,00 Ft /kg " — no tax code at end
+    #   2. Summary span: "BANÁN KG  350  C00" — ends with tax code (letter + 2 digits)
+    # We only process summary spans (identified by the tax code suffix).
+    # The same art-id can appear multiple times when the same product is bought
+    # more than once, so we do NOT deduplicate by art-id.
+    items = []
 
     for m in re.finditer(
         r'<span[^>]+class="article"([^>]*)>([^<]*)</span>', html
     ):
         attrs_str, text = m.group(1), unescape(m.group(2))
 
-        def attr(name: str) -> str:
-            a = re.search(rf'{name}="([^"]*)"', attrs_str)
+        def attr(name: str, _a=attrs_str) -> str:
+            a = re.search(rf'{name}="([^"]*)"', _a)
             return a.group(1) if a else ""
+
+        # Skip detail spans — they don't end with the tax code pattern
+        if not re.search(r"\s{2,}[A-Z]\d{2}\s*$", text.strip()):
+            continue
 
         art_id = attr("data-art-id")
         description = unescape(attr("data-art-description"))
@@ -56,8 +63,7 @@ def _parse_html_items(html: str) -> list[dict]:
         unit_price = _hu_price(unit_price_str) if unit_price_str else 0.0
         quantity = float(quantity_str.replace(",", ".")) if quantity_str else 1.0
 
-        # Parse total amount from visible text: last number before "  X00" tax code
-        # Format: "ITEM NAME   1 700  C00" — tax code is a letter + exactly 2 digits
+        # Parse total amount from summary text: number before the tax code
         amount = 0.0
         amount_match = re.search(r"([\d][\d\xa0 ]*(?:,\d+)?)\s{2,}[A-Z]\d{2}\s*$", text.strip())
         if amount_match:
@@ -66,23 +72,21 @@ def _parse_html_items(html: str) -> list[dict]:
             except ValueError:
                 pass
 
-        # Sanity check: amount should be close to unit_price * quantity
+        # Sanity: amount must be within 10x of unit_price * quantity
         expected = unit_price * quantity
         if expected > 0 and (amount <= 0 or amount > expected * 10):
             amount = expected
 
-        item = {
+        items.append({
             "name": description,
             "quantity": quantity,
             "unit_price": unit_price,
             "amount": amount if amount else unit_price * quantity,
             "tax_group": tax_type,
             "discount": 0.0,
-        }
-        # Last span for this art_id wins (the total-line span)
-        seen[art_id] = item
+        })
 
-    return list(seen.values())
+    return items
 
 
 def _parse_receipt(raw: dict) -> tuple[dict, list[dict]]:
