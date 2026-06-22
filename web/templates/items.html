@@ -1,29 +1,32 @@
 {% extends "base.html" %}
 {% block title %}Items — Lidl Invoices{% endblock %}
+
 {% block content %}
 <h1>All items <span class="badge">{{ rows | length }}</span></h1>
-
-<div style="display:flex;gap:8px;margin-bottom:24px;align-items:center">
-  <span style="color:var(--muted);font-size:13px">Sort by:</span>
-  <a href="/items?sort=times" class="btn {% if sort == 'times' %}btn{% else %}btn-ghost{% endif %}" style="padding:5px 14px">Times bought</a>
-  <a href="/items?sort=spent" class="btn {% if sort == 'spent' %}btn{% else %}btn-ghost{% endif %}" style="padding:5px 14px">Total spent</a>
-</div>
 
 <div class="table-wrap">
   <table>
     <thead><tr>
-      <th class="r">#</th>
-      <th>Item</th>
-      <th class="r">Times bought</th>
-      <th class="r">Total spent (Ft)</th>
-      <th class="r">Avg price (Ft)</th>
-      <th class="r">Min price</th>
-      <th class="r">Max price</th>
+      {% set cols = [
+        ("name",  "Item",            ""),
+        ("times", "Times bought",    "r"),
+        ("spent", "Total spent (Ft)","r"),
+        ("avg",   "Avg price (Ft)",  "r"),
+        ("min",   "Min price",       "r"),
+        ("max",   "Max price",       "r"),
+      ] %}
+      {% for key, label, align in cols %}
+      <th class="{{ align }}">
+        <a href="/items?sort={{ key }}"
+           style="color:{% if sort == key %}var(--text){% else %}var(--muted){% endif %};text-decoration:none;white-space:nowrap">
+          {{ label }}{% if sort == key %} ▾{% endif %}
+        </a>
+      </th>
+      {% endfor %}
     </tr></thead>
     <tbody>
       {% for r in rows %}
       <tr>
-        <td class="r muted">{{ loop.index }}</td>
         <td><a href="/search?q={{ r.name | urlencode }}">{{ r.name }}</a></td>
         <td class="r">{{ r.times }}</td>
         <td class="r green">{{ fmt(r.total_spent) }}</td>

@@ -86,7 +86,7 @@ async def receipt_detail(receipt_id: str):
 
 @app.get("/items", response_class=HTMLResponse)
 async def items(sort: str = "times"):
-    if sort not in ("times", "spent"):
+    if sort not in ("times", "spent", "name", "avg", "min", "max"):
         sort = "times"
     rows = _db().list_items(sort=sort)
     return _render("items.html", path="/items", rows=rows, sort=sort)

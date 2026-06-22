@@ -125,9 +125,17 @@ def list_receipts(page: int = 1, size: int = 50, path: str | None = None) -> tup
 
 def list_items(sort: str = "times", path: str | None = None) -> list[dict]:
     """All distinct items with purchase count and total spent.
-    sort: 'times' | 'spent'
+    sort: 'times' | 'spent' | 'name' | 'avg' | 'min' | 'max'
     """
-    order = "times DESC" if sort == "times" else "total_spent DESC"
+    _order = {
+        "times": "times DESC",
+        "spent": "total_spent DESC",
+        "name":  "name COLLATE NOCASE ASC",
+        "avg":   "avg_price DESC",
+        "min":   "min_price ASC",
+        "max":   "max_price DESC",
+    }
+    order = _order.get(sort, "times DESC")
     with _conn(path) as db:
         rows = db.execute(
             f"""SELECT name,
