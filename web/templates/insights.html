@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}AI Insights — Lidl Invoices{% endblock %}
+
+{% block content %}
+<h1>AI Insights</h1>
+<p style="color:var(--muted);margin-bottom:24px;font-size:13px">
+  Claude analyses your full purchase history across six dimensions.
+  Analysis takes ~15–30 seconds.
+</p>
+
+<button class="btn" id="runBtn" onclick="runAnalysis()">Run analysis</button>
+
+<div id="spinner" style="display:none;margin-top:24px;color:var(--muted);font-size:13px">
+  <span id="spinnerDot">⟳</span> Analysing your shopping data…
+</div>
+
+<div id="error" style="display:none;margin-top:20px" class="flash" style="border-color:var(--red);color:var(--red)"></div>
+
+<div id="results" style="display:none;margin-top:32px">
+  {% set sections = [
+    ("habits",          "🗓 Shopping habits"),
+    ("basket_profiles", "🛒 Basket profiles"),
+    ("substitutions",   "🔄 Product substitutions"),
+    ("price_anomalies", "⚠️ Price anomalies"),
+    ("inflation",       "📈 Price inflation"),
+    ("unusual_receipts","🔍 Unusual receipts"),
+  ] %}
+  {% for key, title in sections %}
+  <div class="section" id="section-{{ key }}" style="display:none">
+    <div class="section-title">{{ title }}</div>
+    <div class="insight-body" id="body-{{ key }}"
+         style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;line-height:1.7">
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<script>
+const SECTIONS = ["habits","basket_profiles","substitutions","price_anomalies","inflation","unusual_receipts"];
+
+let spinning = false;
+function spinTick() {
+  const frames = ['⟳','↻','↺','⟲'];
+  let i = 0;
+  return setInterval(() => {
+    document.getElementById('spinnerDot').textContent = frames[i++ % frames.length];
+  }, 200);
+}
+
+async function runAnalysis() {
+  if (spinning) return;
+  spinning = true;
+
+  const btn = document.getElementById('runBtn');
+  btn.disabled = true;
+  btn.textContent = 'Running…';
+  document.getElementById('spinner').style.display = 'block';
+  document.getElementById('error').style.display = 'none';
+  document.getElementById('results').style.display = 'none';
+  SECTIONS.forEach(k => document.getElementById('section-' + k).style.display = 'none');
+
+  const ticker = spinTick();
+
+  try {
+    const resp = await fetch('/insights/run', { method: 'POST' });
+    const json = await resp.json();
+
+    if (!json.ok) throw new Error(json.error || 'Unknown error');
+
+    document.getElementById('results').style.display = 'block';
+    SECTIONS.forEach(k => {
+      const text = json.data[k] || '_No data._';
+      document.getElementById('body-' + k).innerHTML = marked.parse(text);
+      document.getElementById('section-' + k).style.display = 'block';
+    });
+  } catch (e) {
+    const el = document.getElementById('error');
+    el.textContent = 'Error: ' + e.message;
+    el.style.display = 'block';
+  } finally {
+    clearInterval(ticker);
+    spinning = false;
+    btn.disabled = false;
+    btn.textContent = 'Re-run analysis';
+    document.getElementById('spinner').style.display = 'none';
+  }
+}
+</script>
+
+<style>
+.insight-body h1, .insight-body h2, .insight-body h3 {
+  color: var(--text); font-size: 15px; margin: 16px 0 8px;
+}
+.insight-body ul, .insight-body ol { padding-left: 20px; margin: 8px 0; }
+.insight-body li { margin: 4px 0; }
+.insight-body table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+.insight-body th { background: var(--surface2); color: var(--muted); font-size: 11px;
+  text-transform: uppercase; padding: 8px 10px; text-align: left; }
+.insight-body td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.insight-body strong { color: var(--text); }
+.insight-body code { background: var(--surface2); border-radius: 3px; padding: 1px 5px;
+  font-size: 12px; }
+</style>
+{% endblock %}

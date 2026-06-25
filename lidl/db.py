@@ -154,6 +154,122 @@ def list_items(sort: str = "times", direction: str = "desc", path: str | None = 
     return [dict(r) for r in rows]
 
 
+def receipt_item_summary(limit: int = 200, path: str | None = None) -> list[dict]:
+    """Recent receipts each with their top 3 items by amount — for basket profiling."""
+    with _conn(path) as db:
+        receipts = db.execute(
+            """SELECT id, date, total FROM receipts ORDER BY date DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        result = []
+        for r in receipts:
+            items = db.execute(
+                """SELECT name, amount FROM line_items
+                   WHERE receipt_id = ? ORDER BY amount DESC LIMIT 3""",
+                (r["id"],),
+            ).fetchall()
+            result.append({
+                "id": r["id"],
+                "date": r["date"][:10],
+                "total": r["total"],
+                "top_items": [i["name"] for i in items],
+            })
+    return result
+
+
+def item_weekday_counts(top_n: int = 30, path: str | None = None) -> list[dict]:
+    """For top N items: how many purchases per weekday — for habit detection."""
+    with _conn(path) as db:
+        top = db.execute(
+            """SELECT name FROM line_items GROUP BY name COLLATE NOCASE
+               ORDER BY COUNT(*) DESC LIMIT ?""", (top_n,)
+        ).fetchall()
+        result = []
+        for row in top:
+            name = row["name"]
+            counts = db.execute(
+                """SELECT CAST(strftime('%w', r.date) AS INTEGER) AS wd, COUNT(*) AS cnt
+                   FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+                   WHERE li.name = ? COLLATE NOCASE
+                   GROUP BY wd""", (name,)
+            ).fetchall()
+            result.append({"name": name, "weekdays": {str(r["wd"]): r["cnt"] for r in counts}})
+    return result
+
+
+def item_price_stats(top_n: int = 20, path: str | None = None) -> list[dict]:
+    """Per-item first/last price and avg for top N items — for inflation tracking."""
+    with _conn(path) as db:
+        rows = db.execute(
+            """SELECT li.name,
+                      MIN(r.date) AS first_date, MAX(r.date) AS last_date,
+                      AVG(li.unit_price) AS avg_price,
+                      MIN(li.unit_price) AS min_price,
+                      MAX(li.unit_price) AS max_price,
+                      COUNT(*) AS times
+               FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+               GROUP BY li.name COLLATE NOCASE
+               ORDER BY times DESC LIMIT ?""", (top_n,)
+        ).fetchall()
+        result = []
+        for r in rows:
+            # first and last unit price
+            first = db.execute(
+                """SELECT li.unit_price FROM line_items li
+                   JOIN receipts r ON r.id = li.receipt_id
+                   WHERE li.name = ? COLLATE NOCASE ORDER BY r.date ASC LIMIT 1""",
+                (r["name"],)
+            ).fetchone()
+            last = db.execute(
+                """SELECT li.unit_price FROM line_items li
+                   JOIN receipts r ON r.id = li.receipt_id
+                   WHERE li.name = ? COLLATE NOCASE ORDER BY r.date DESC LIMIT 1""",
+                (r["name"],)
+            ).fetchone()
+            result.append({
+                "name": r["name"],
+                "first_date": r["first_date"][:10],
+                "last_date": r["last_date"][:10],
+                "first_price": first["unit_price"] if first else 0,
+                "last_price": last["unit_price"] if last else 0,
+                "avg_price": round(r["avg_price"], 1),
+                "times": r["times"],
+            })
+    return result
+
+
+def price_anomalies(threshold: float = 1.5, path: str | None = None) -> list[dict]:
+    """Receipts where an item's price was >= threshold * historical avg — for anomaly detection."""
+    with _conn(path) as db:
+        avgs = db.execute(
+            """SELECT name, AVG(unit_price) AS avg, COUNT(*) AS cnt
+               FROM line_items GROUP BY name COLLATE NOCASE HAVING cnt >= 3"""
+        ).fetchall()
+        result = []
+        for a in avgs:
+            rows = db.execute(
+                """SELECT li.unit_price, li.amount, r.date, r.id AS receipt_id, r.store_name
+                   FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+                   WHERE li.name = ? COLLATE NOCASE
+                     AND li.unit_price >= ?
+                   ORDER BY r.date DESC LIMIT 5""",
+                (a["name"], a["avg"] * threshold)
+            ).fetchall()
+            for r in rows:
+                result.append({
+                    "name": a["name"],
+                    "date": r["date"][:10],
+                    "receipt_id": r["receipt_id"],
+                    "store": r["store_name"],
+                    "price": r["unit_price"],
+                    "avg": round(a["avg"], 1),
+                    "pct_above": round((r["unit_price"] / a["avg"] - 1) * 100),
+                })
+        result.sort(key=lambda x: x["pct_above"], reverse=True)
+    return result[:30]
+
+
+
 def monthly_spend(path: str | None = None) -> list[dict]:
     """Spend and receipt count per calendar month, oldest first."""
     with _conn(path) as db:

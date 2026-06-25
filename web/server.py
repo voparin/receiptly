@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader
 
@@ -147,6 +147,23 @@ async def stats_yoy():
                        "labels": [r["year"] for r in rows],
                        "spend": [r["spend"] for r in rows],
                    }))
+
+
+# ── AI Insights ───────────────────────────────────────────────────────────────
+
+@app.get("/insights", response_class=HTMLResponse)
+async def insights():
+    return _render("insights.html", path="/insights")
+
+
+@app.post("/insights/run", response_class=JSONResponse)
+async def insights_run():
+    try:
+        from lidl.ai import run_analysis
+        result = run_analysis()
+        return JSONResponse({"ok": True, "data": result})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 
 # ── Sync ──────────────────────────────────────────────────────────────────────
