@@ -20,6 +20,7 @@ _jinja = Environment(
     loader=FileSystemLoader(_HERE / "templates"),
     autoescape=True,
 )
+_jinja.filters["tojson"] = lambda v: json.dumps(v, ensure_ascii=False)
 
 _WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 _sync_status = {"running": False, "message": ""}
@@ -132,6 +133,14 @@ async def stats_pairs(min_support: int = 5):
     pairs = _db().basket_pairs(min_support=min_support)
     return _render("stats_pairs.html", path="/stats/pairs",
                    pairs=pairs, min_support=min_support)
+
+
+@app.get("/stats/basket", response_class=HTMLResponse)
+async def stats_basket(top_n: int = 10):
+    if top_n < 1 or top_n > 30:
+        top_n = 10
+    data = _db().typical_basket_inflation(top_n=top_n)
+    return _render("stats_basket.html", path="/stats/basket", data=data, top_n=top_n)
 
 
 @app.get("/stats/yoy", response_class=HTMLResponse)

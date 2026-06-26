@@ -305,7 +305,18 @@ class TestEdgeCases:
             counts = [e["count"] for e in token_events]
             assert counts[-1] > counts[0]
 
-    def test_status_events_include_model_name(self):
+    def test_typical_basket_section_selectable(self):
+        text = "<<<SECTION:typical_basket>>>\nBasket analysis here.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["typical_basket"])
+        dones = events_of(chunks, "section_done")
+        assert len(dones) == 1
+        assert dones[0]["key"] == "typical_basket"
+        assert "Basket analysis here." in dones[0]["markdown"]
+
+    def test_typical_basket_in_sections_list(self):
+        from lidl.ai import SECTIONS
+        keys = [k for k, _ in SECTIONS]
+        assert "typical_basket" in keys
         text = "<<<SECTION:habits>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["habits"])
         statuses = [e["message"] for e in events_of(chunks, "status")]

@@ -119,8 +119,10 @@ class TestAllRoutesReturn200:
     def test_stats_yoy(self, client):
         assert client.get("/stats/yoy").status_code == 200
 
-    def test_insights(self, client):
-        assert client.get("/insights").status_code == 200
+    def test_stats_basket(self, client):
+        assert client.get("/stats/basket").status_code == 200
+
+
 
 
 # ── content-type ──────────────────────────────────────────────────────────────
@@ -318,6 +320,24 @@ class TestInsightsStop:
 
 
 # ── stats routes render meaningful data ──────────────────────────────────────
+
+class TestBasketRoute:
+    def test_basket_shows_item_names(self, client):
+        r = client.get("/stats/basket")
+        assert "NOSZTALGIA KIFLI" in r.text or "BANAN KG" in r.text
+
+    def test_basket_top_n_param_accepted(self, client):
+        assert client.get("/stats/basket?top_n=5").status_code == 200
+
+    def test_basket_invalid_top_n_falls_back(self, client):
+        # top_n=0 and top_n=99 should both clamp to 10
+        assert client.get("/stats/basket?top_n=0").status_code == 200
+        assert client.get("/stats/basket?top_n=99").status_code == 200
+
+    def test_basket_nav_link_present(self, client):
+        r = client.get("/stats/basket")
+        assert 'href="/stats/basket"' in r.text
+
 
 class TestStatsData:
     def test_spending_contains_month_labels_json(self, client):

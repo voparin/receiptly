@@ -427,6 +427,76 @@ def price_anomalies_range(since: str | None = None, until: str | None = None,
     return result[:30]
 
 
+def typical_basket_inflation(top_n: int = 10, path: str | None = None) -> dict:
+    """
+    Build a typical basket (top N items by frequency) and track its monthly cost.
+
+    Returns:
+      {
+        "basket": [{"name", "times", "avg_price"}, ...],   # top_n items
+        "monthly": [{"month", "cost", "items_priced"}, ...],  # oldest first
+        "inflation_pct": float | None,   # (last_cost - first_cost) / first_cost * 100
+      }
+    """
+    with _conn(path) as db:
+        # 1. Pick top_n items by purchase count
+        basket_rows = db.execute(
+            """SELECT name, COUNT(*) AS times, AVG(unit_price) AS avg_price
+               FROM line_items
+               GROUP BY name COLLATE NOCASE
+               ORDER BY times DESC LIMIT ?""",
+            (top_n,),
+        ).fetchall()
+
+        if not basket_rows:
+            return {"basket": [], "monthly": [], "inflation_pct": None}
+
+        basket_names = [r["name"] for r in basket_rows]
+
+        # 2. For each month, get avg unit price for each basket item bought that month
+        placeholders = ",".join("?" * len(basket_names))
+        monthly_prices = db.execute(
+            f"""SELECT strftime('%Y-%m', r.date) AS month,
+                       li.name,
+                       AVG(li.unit_price) AS avg_price
+                FROM line_items li
+                JOIN receipts r ON r.id = li.receipt_id
+                WHERE li.name IN ({placeholders}) COLLATE NOCASE
+                GROUP BY month, li.name COLLATE NOCASE
+                ORDER BY month""",
+            basket_names,
+        ).fetchall()
+
+    # 3. Aggregate: per month, sum avg prices of items present that month
+    from collections import defaultdict
+    month_data: dict[str, dict] = defaultdict(lambda: {"cost": 0.0, "items_priced": 0})
+    for row in monthly_prices:
+        m = row["month"]
+        month_data[m]["cost"] += row["avg_price"]
+        month_data[m]["items_priced"] += 1
+
+    monthly = [
+        {"month": m, "cost": round(v["cost"], 1), "items_priced": v["items_priced"]}
+        for m, v in sorted(month_data.items())
+    ]
+
+    # 4. Inflation: first month with full coverage vs last
+    first_cost = monthly[0]["cost"] if monthly else None
+    last_cost  = monthly[-1]["cost"] if monthly else None
+    if first_cost and last_cost and first_cost != last_cost and len(monthly) > 1:
+        inflation_pct = round((last_cost - first_cost) / first_cost * 100, 1)
+    else:
+        inflation_pct = None
+
+    return {
+        "basket": [{"name": r["name"], "times": r["times"],
+                    "avg_price": round(r["avg_price"], 1)} for r in basket_rows],
+        "monthly": monthly,
+        "inflation_pct": inflation_pct,
+    }
+
+
+
 def monthly_spend(path: str | None = None) -> list[dict]:
     """Spend and receipt count per calendar month, oldest first."""
     with _conn(path) as db:

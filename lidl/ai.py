@@ -15,6 +15,7 @@ SECTIONS = [
     ("price_anomalies",  "Price anomalies"),
     ("inflation",        "Price inflation"),
     ("unusual_receipts", "Unusual receipts"),
+    ("typical_basket",   "Typical basket & inflation"),
 ]
 
 def _system_prompt(selected_keys: list[str]) -> str:
@@ -60,6 +61,7 @@ def _build_payload(since: str | None = None, until: str | None = None,
     prices    = db.item_price_stats(top_n=20, path=db_path)
     anomalies = db.price_anomalies_range(since, until, path=db_path)
     yoy       = db.yoy_spend(db_path)
+    basket_inflation = db.typical_basket_inflation(top_n=15, path=db_path)
 
     date_label = ""
     if since or until:
@@ -93,6 +95,7 @@ def _build_payload(since: str | None = None, until: str | None = None,
         "item_weekday_habits": habits,
         "price_inflation": prices,
         "price_anomalies": anomalies,
+        "typical_basket": basket_inflation,
     }
 
 

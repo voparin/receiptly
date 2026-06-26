@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Typical Basket — Lidl Invoices{% endblock %}
+{% block content %}
+<h1>Typical basket</h1>
+
+<form method="get" action="/stats/basket"
+      style="display:flex;align-items:center;gap:10px;margin-bottom:24px;font-size:13px">
+  <label style="color:var(--muted)">Basket size (top items):</label>
+  <input type="number" name="top_n" value="{{ top_n }}" min="3" max="30"
+         class="search-input" style="max-width:80px;padding:5px 10px">
+  <button class="btn" type="submit" style="padding:6px 16px">Apply</button>
+</form>
+
+{% if not data.basket %}
+  <div class="empty">No data. Run <strong>lidl sync</strong> first.</div>
+{% else %}
+
+{% if data.inflation_pct is not none %}
+<div class="cards" style="margin-bottom:28px">
+  <div class="card">
+    <div class="card-label">Basket items</div>
+    <div class="card-value" style="font-size:22px">{{ data.basket | length }}</div>
+  </div>
+  <div class="card">
+    <div class="card-label">First month cost</div>
+    <div class="card-value" style="font-size:22px">{{ fmt(data.monthly[0].cost) }} Ft</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Latest month cost</div>
+    <div class="card-value" style="font-size:22px">{{ fmt(data.monthly[-1].cost) }} Ft</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Total inflation</div>
+    <div class="card-value" style="font-size:22px;color:{% if data.inflation_pct > 0 %}var(--red){% else %}var(--green){% endif %}">
+      {% if data.inflation_pct > 0 %}+{% endif %}{{ data.inflation_pct }}%
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="section">
+  <div class="section-title">Monthly basket cost</div>
+  <div class="chart-wrap">
+    <canvas id="basketChart"></canvas>
+  </div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:8px">
+
+  <div class="section">
+    <div class="section-title">Basket composition</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Item</th>
+          <th class="r">Times bought</th>
+          <th class="r">Avg price (Ft)</th>
+        </tr></thead>
+        <tbody>
+          {% for item in data.basket %}
+          <tr>
+            <td><a href="/search?q={{ item.name | urlencode }}">{{ item.name }}</a></td>
+            <td class="r">{{ item.times }}</td>
+            <td class="r green">{{ fmt(item.avg_price) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Monthly breakdown</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Month</th>
+          <th class="r">Basket cost (Ft)</th>
+          <th class="r">Items tracked</th>
+          <th class="r">vs first month</th>
+        </tr></thead>
+        <tbody>
+          {% set first_cost = data.monthly[0].cost %}
+          {% for row in data.monthly %}
+          {% set diff_pct = ((row.cost - first_cost) / first_cost * 100) | round(1) if first_cost else 0 %}
+          <tr>
+            <td class="muted">{{ row.month }}</td>
+            <td class="r green">{{ fmt(row.cost) }}</td>
+            <td class="r muted">{{ row.items_priced }} / {{ data.basket | length }}</td>
+            <td class="r {% if diff_pct > 0 %}up{% elif diff_pct < 0 %}down{% endif %}">
+              {% if diff_pct > 0 %}+{% endif %}{% if diff_pct != 0 %}{{ diff_pct }}%{% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if data.monthly %}
+<script>
+const d = {{ data.monthly | tojson }};
+const labels = d.map(r => r.month);
+const costs  = d.map(r => r.cost);
+
+new Chart(document.getElementById('basketChart'), {
+  type: 'line',
+  data: {
+    labels,
+    datasets: [{
+      label: 'Basket cost (Ft)',
+      data: costs,
+      borderColor: 'rgba(79,142,247,0.9)',
+      backgroundColor: 'rgba(79,142,247,0.1)',
+      pointRadius: 4,
+      tension: 0.2,
+      fill: true,
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { labels: { color: '#8892aa' } } },
+    scales: {
+      x: { ticks: { color: '#8892aa', maxTicksLimit: 24 }, grid: { color: '#2e3350' } },
+      y: { ticks: { color: '#8892aa' }, grid: { color: '#2e3350' } },
+    }
+  }
+});
+</script>
+{% endif %}
+{% endblock %}
