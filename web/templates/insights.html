@@ -114,9 +114,25 @@ const DB_LATEST   = "{{ db_latest }}";
 const ICONS  = { pending:'○', running:'◌', done:'●', error:'✕' };
 const COLORS = { pending:'var(--muted)', running:'var(--accent)', done:'var(--green)', error:'var(--red)' };
 const MAX_CHARS = 4096 * 3.5;
+const WEEKDAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const CHART_COLORS = {
+  blue:  'rgba(79,142,247,0.8)',   blueB: 'rgba(79,142,247,1)',
+  green: 'rgba(52,211,153,0.8)',   greenB:'rgba(52,211,153,1)',
+  red:   'rgba(248,113,113,0.8)',  redB:  'rgba(248,113,113,1)',
+  muted: '#8892aa', grid: '#2e3350',
+};
+const CHART_OPTS = {
+  responsive:true, maintainAspectRatio:false,
+  plugins:{ legend:{ labels:{ color: CHART_COLORS.muted, boxWidth:12 }}},
+  scales:{
+    x:{ ticks:{ color: CHART_COLORS.muted, maxTicksLimit:20 }, grid:{ color: CHART_COLORS.grid }},
+    y:{ ticks:{ color: CHART_COLORS.muted }, grid:{ color: CHART_COLORS.grid }},
+  },
+};
 
 let running = false, sections = [], startTime = null, timerInterval = null;
 let currentSince = "", currentUntil = "", currentRunId = "", currentEs = null;
+const pendingChartData = {};   // key → data, stored until section_done fires
 
 // ── Preset logic ─────────────────────────────────────────────────────────────
 
@@ -207,19 +223,180 @@ function addSectionRow(key, title) {
 function renderSection(key, title, markdown) {
   const results = document.getElementById('results');
   const isFirst = results.children.length === 0;
-  if (isFirst) {
-    document.getElementById('resultsHeader').style.display = 'block';
-  }
+  if (isFirst) document.getElementById('resultsHeader').style.display = 'block';
+
   const div = document.createElement('div');
   div.className = 'section';
   div.id = 'result-' + key;
+
+  const chartHtml = pendingChartData[key]
+    ? `<div class="chart-wrap" style="height:240px;margin-bottom:16px"><canvas id="ichart-${key}"></canvas></div>`
+    : '';
+
   div.innerHTML = `<div class="section-title">${title}</div>
+    ${chartHtml}
     <div class="insight-body">${marked.parse(markdown)}</div>`;
   results.appendChild(div);
+
+  if (pendingChartData[key]) {
+    try { buildChart(key, pendingChartData[key]); } catch(e) { console.warn('chart', key, e); }
+    delete pendingChartData[key];
+  }
+
   wireInsightTables(div);
-  // Use window.scrollTo for reliable cross-browser scroll
   const y = div.getBoundingClientRect().top + window.scrollY - 16;
   window.scrollTo({ top: y, behavior: 'smooth' });
+}
+
+// ── Chart builders ────────────────────────────────────────────────────────────
+
+function buildChart(key, data) {
+  const canvas = document.getElementById(`ichart-${key}`);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const fns = {
+    habits:           chartHabits,
+    basket_profiles:  chartBasketProfiles,
+    substitutions:    chartSubstitutions,
+    price_anomalies:  chartPriceAnomalies,
+    inflation:        chartInflation,
+    unusual_receipts: chartUnusualReceipts,
+    typical_basket:   chartTypicalBasket,
+  };
+  if (fns[key]) fns[key](ctx, data);
+}
+
+function chartHabits(ctx, data) {
+  const rows = (data.weekday_spend || []).slice().sort((a,b)=>a.weekday-b.weekday);
+  if (!rows.length) return;
+  new Chart(ctx, { type:'bar', data:{
+    labels: rows.map(r=>WEEKDAYS[r.weekday]),
+    datasets:[
+      { label:'Spend (Ft)', data:rows.map(r=>r.spend),
+        backgroundColor:CHART_COLORS.blue, borderColor:CHART_COLORS.blueB, borderWidth:1 },
+      { label:'Avg basket', data:rows.map(r=>r.avg_basket), type:'line',
+        borderColor:CHART_COLORS.greenB, backgroundColor:'transparent',
+        pointRadius:4, tension:0.2, yAxisID:'y2' },
+    ],
+  }, options:{ ...CHART_OPTS, interaction:{mode:'index'}, scales:{
+    ...CHART_OPTS.scales,
+    y2:{ position:'right', ticks:{color:CHART_COLORS.muted}, grid:{drawOnChartArea:false}},
+  }}});
+}
+
+function chartBasketProfiles(ctx, data) {
+  const samples = (data.basket_sample||[]).slice(-60);
+  if (!samples.length) return;
+  new Chart(ctx, { type:'scatter', data:{
+    datasets:[{ label:'Receipt total (Ft)',
+      data: samples.map((r,i)=>({x:i,y:r.total})),
+      backgroundColor:CHART_COLORS.blue, pointRadius:4, pointHoverRadius:6,
+    }],
+  }, options:{ ...CHART_OPTS,
+    scales:{
+      x:{ display:false },
+      y:{ ticks:{color:CHART_COLORS.muted}, grid:{color:CHART_COLORS.grid} },
+    },
+    plugins:{ ...CHART_OPTS.plugins, tooltip:{ callbacks:{ label: item=>{
+      const s=samples[item.dataIndex];
+      return [`${Math.round(s.total).toLocaleString()} Ft`, s.date, ...(s.top_items||[])];
+    }}}},
+  }});
+}
+
+function chartSubstitutions(ctx, data) {
+  const items = (data.price_inflation||[]).slice(0,12)
+    .sort((a,b)=>(b.last_price/b.first_price)-(a.last_price/a.first_price));
+  if (!items.length) return;
+  new Chart(ctx, { type:'bar', data:{
+    labels: items.map(i=>i.name.slice(0,18)),
+    datasets:[
+      { label:'First price', data:items.map(i=>i.first_price),
+        backgroundColor:'rgba(136,146,170,0.5)', borderColor:'rgba(136,146,170,1)', borderWidth:1 },
+      { label:'Latest price', data:items.map(i=>i.last_price),
+        backgroundColor:CHART_COLORS.blue, borderColor:CHART_COLORS.blueB, borderWidth:1 },
+    ],
+  }, options:{ ...CHART_OPTS, indexAxis:'y', scales:{
+    x:{ ticks:{color:CHART_COLORS.muted}, grid:{color:CHART_COLORS.grid} },
+    y:{ ticks:{color:CHART_COLORS.muted, font:{size:11}}, grid:{color:CHART_COLORS.grid} },
+  }}});
+}
+
+function chartPriceAnomalies(ctx, data) {
+  const items = (data.price_anomalies||[]).slice(0,15)
+    .sort((a,b)=>b.pct_above-a.pct_above);
+  if (!items.length) return;
+  new Chart(ctx, { type:'bar', data:{
+    labels: items.map(a=>a.name.slice(0,18)),
+    datasets:[{ label:'% above avg', data:items.map(a=>a.pct_above), borderWidth:0,
+      backgroundColor: items.map(a=>a.pct_above>100?CHART_COLORS.red:CHART_COLORS.blue),
+    }],
+  }, options:{ ...CHART_OPTS, indexAxis:'y',
+    plugins:{ ...CHART_OPTS.plugins, tooltip:{ callbacks:{ afterLabel: item=>{
+      const a=items[item.dataIndex];
+      return `Paid: ${a.price} Ft  Avg: ${a.avg} Ft  on ${a.date}`;
+    }}}},
+    scales:{
+      x:{ ticks:{color:CHART_COLORS.muted, callback:v=>v+'%'}, grid:{color:CHART_COLORS.grid} },
+      y:{ ticks:{color:CHART_COLORS.muted, font:{size:11}}, grid:{color:CHART_COLORS.grid} },
+    },
+  }});
+}
+
+function chartInflation(ctx, data) {
+  const items = (data.price_inflation||[]).slice(0,12)
+    .sort((a,b)=>((b.last_price-b.first_price)/b.first_price)-((a.last_price-a.first_price)/a.first_price));
+  if (!items.length) return;
+  const pcts = items.map(i=>Math.round((i.last_price-i.first_price)/i.first_price*100));
+  new Chart(ctx, { type:'bar', data:{
+    labels: items.map(i=>i.name.slice(0,18)),
+    datasets:[{ label:'Price change %', data:pcts, borderWidth:0,
+      backgroundColor: pcts.map(p=>p>0?CHART_COLORS.red:CHART_COLORS.green),
+    }],
+  }, options:{ ...CHART_OPTS, indexAxis:'y',
+    plugins:{ ...CHART_OPTS.plugins, tooltip:{ callbacks:{ afterLabel: item=>{
+      const i=items[item.dataIndex];
+      return `${i.first_price} → ${i.last_price} Ft  (${i.first_date} → ${i.last_date})`;
+    }}}},
+    scales:{
+      x:{ ticks:{color:CHART_COLORS.muted, callback:v=>v+'%'}, grid:{color:CHART_COLORS.grid} },
+      y:{ ticks:{color:CHART_COLORS.muted, font:{size:11}}, grid:{color:CHART_COLORS.grid} },
+    },
+  }});
+}
+
+function chartUnusualReceipts(ctx, data) {
+  const monthly = data.monthly_spend||[];
+  if (!monthly.length) return;
+  const avg = monthly.reduce((s,r)=>s+r.spend,0)/monthly.length;
+  new Chart(ctx, { type:'bar', data:{
+    labels: monthly.map(r=>r.month),
+    datasets:[
+      { label:'Monthly spend', data:monthly.map(r=>r.spend), borderWidth:0,
+        backgroundColor: monthly.map(r=>r.spend>avg*1.3?CHART_COLORS.red:CHART_COLORS.blue) },
+      { label:'Average', data:monthly.map(()=>Math.round(avg)), type:'line',
+        borderColor:'rgba(251,191,36,0.8)', backgroundColor:'transparent',
+        pointRadius:0, borderDash:[5,5] },
+    ],
+  }, options:{ ...CHART_OPTS, interaction:{mode:'index'}, scales:{
+    x:{ ticks:{color:CHART_COLORS.muted,maxTicksLimit:20}, grid:{color:CHART_COLORS.grid} },
+    y:{ ticks:{color:CHART_COLORS.muted}, grid:{color:CHART_COLORS.grid} },
+  }}});
+}
+
+function chartTypicalBasket(ctx, data) {
+  const monthly = (data.typical_basket||{}).monthly||[];
+  if (!monthly.length) return;
+  new Chart(ctx, { type:'line', data:{
+    labels: monthly.map(r=>r.month),
+    datasets:[{ label:'Basket cost (Ft)', data:monthly.map(r=>r.cost),
+      borderColor:CHART_COLORS.blueB, backgroundColor:'rgba(79,142,247,0.1)',
+      pointRadius:3, tension:0.2, fill:true,
+    }],
+  }, options:{ ...CHART_OPTS, scales:{
+    x:{ ticks:{color:CHART_COLORS.muted,maxTicksLimit:24}, grid:{color:CHART_COLORS.grid} },
+    y:{ ticks:{color:CHART_COLORS.muted}, grid:{color:CHART_COLORS.grid} },
+  }}});
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -246,6 +423,7 @@ async function runAnalysis() {
   document.getElementById('error').style.display = 'none';
   document.getElementById('results').innerHTML = '';
   document.getElementById('resultsHeader').style.display = 'none';
+  Object.keys(pendingChartData).forEach(k => delete pendingChartData[k]);
   document.getElementById('log').innerHTML = '';
   document.getElementById('sectionList').innerHTML = '';
   document.getElementById('tokenCount').textContent = '0';
@@ -276,6 +454,8 @@ async function runAnalysis() {
     const msg = JSON.parse(event.data);
     if (msg.type === 'status') {
       logLine(msg.message);
+    } else if (msg.type === 'chart_data') {
+      pendingChartData[msg.key] = msg.data;
     } else if (msg.type === 'section_start') {
       sections.push({ key: msg.key, title: msg.title, state: 'pending' });
       addSectionRow(msg.key, msg.title);

@@ -99,6 +99,38 @@ def _build_payload(since: str | None = None, until: str | None = None,
     }
 
 
+def _chart_data_for(key: str, payload: dict) -> dict:
+    """Extract the chart-relevant slice of the payload for a given section key."""
+    return {
+        "habits": {
+            "weekday_spend":       payload.get("weekday_spend", []),
+            "item_weekday_habits": payload.get("item_weekday_habits", []),
+        },
+        "basket_profiles": {
+            "basket_sample": payload.get("basket_sample", []),
+        },
+        "substitutions": {
+            "top_items":      payload.get("top_items", []),
+            "price_inflation": payload.get("price_inflation", []),
+        },
+        "price_anomalies": {
+            "price_anomalies": payload.get("price_anomalies", []),
+        },
+        "inflation": {
+            "price_inflation": payload.get("price_inflation", []),
+            "year_over_year":  payload.get("year_over_year", []),
+        },
+        "unusual_receipts": {
+            "basket_sample": payload.get("basket_sample", []),
+            "monthly_spend": payload.get("monthly_spend", []),
+        },
+        "typical_basket": {
+            "typical_basket": payload.get("typical_basket", {}),
+            "monthly_spend":  payload.get("monthly_spend", []),
+        },
+    }.get(key, {})
+
+
 def stream_analysis(
     since: str | None = None,
     until: str | None = None,
@@ -168,6 +200,8 @@ def stream_analysis(
                  "message": f"Sending {input_chars:,} characters to {model}…"})
 
     for key, title in active:
+        yield _emit({"type": "chart_data", "key": key,
+                     "data": _chart_data_for(key, payload)})
         yield _emit({"type": "section_start", "key": key, "title": title})
 
     yield _emit({"type": "status", "message": "Claude is thinking…"})

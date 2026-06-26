@@ -59,9 +59,19 @@ def run_with_mock(text: str, selected=None, stop_event=None, payload_override=No
     payload = payload_override or {
         "summary": {"total_receipts": 5, "total_spend_huf": 10000,
                     "date_range": "2024-01-01 to 2024-12-31"},
-        "monthly_spend": [], "weekday_spend": [], "year_over_year": [],
-        "top_items": [], "basket_sample": [], "item_weekday_habits": [],
-        "price_inflation": [], "price_anomalies": [],
+        "monthly_spend": [{"month": "2024-01", "spend": 5000, "receipts": 3, "avg_basket": 1667}],
+        "weekday_spend": [{"weekday": 4, "receipts": 3, "spend": 5000, "avg_basket": 1667}],
+        "year_over_year": [{"year": "2024", "spend": 5000, "receipts": 3, "avg_basket": 1667}],
+        "top_items": [{"name": "KIFLI", "times": 10, "total_spent": 1000, "avg_price": 100}],
+        "basket_sample": [{"id": "r1", "date": "2024-01-15", "total": 5000,
+                           "top_items": ["KIFLI", "TEJ"]}],
+        "item_weekday_habits": [{"name": "KIFLI", "weekdays": {"4": 5, "6": 3}}],
+        "price_inflation": [{"name": "KIFLI", "first_date": "2023-01-01",
+                             "last_date": "2024-01-01", "first_price": 100.0,
+                             "last_price": 135.0, "avg_price": 115.0, "times": 10}],
+        "price_anomalies": [{"name": "KIFLI", "date": "2024-01-15", "receipt_id": "r1",
+                             "store": "LIDL", "price": 200.0, "avg": 100.0, "pct_above": 100}],
+        "typical_basket": {"basket": [], "monthly": [], "inflation_pct": None},
     }
 
     with patch("lidl.ai._client", return_value=mock_client), \
@@ -317,7 +327,85 @@ class TestEdgeCases:
         from lidl.ai import SECTIONS
         keys = [k for k, _ in SECTIONS]
         assert "typical_basket" in keys
+
+    def test_status_events_include_model_name(self):
         text = "<<<SECTION:habits>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["habits"])
         statuses = [e["message"] for e in events_of(chunks, "status")]
         assert any("claude" in s.lower() for s in statuses)
+
+
+# ── chart_data events ─────────────────────────────────────────────────────────
+
+class TestChartDataEvents:
+    def test_chart_data_emitted_for_selected_section(self):
+        text = "<<<SECTION:habits>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["habits"])
+        charts = events_of(chunks, "chart_data")
+        assert len(charts) >= 1
+        assert charts[0]["key"] == "habits"
+
+    def test_chart_data_emitted_before_section_start(self):
+        text = "<<<SECTION:habits>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["habits"])
+        events = parse_events(chunks)
+        types_and_keys = [(e["type"], e.get("key")) for e in events]
+        chart_idx = next(i for i, (t, _) in enumerate(types_and_keys) if t == "chart_data")
+        start_idx = next(i for i, (t, _) in enumerate(types_and_keys) if t == "section_start")
+        assert chart_idx < start_idx
+
+    def test_chart_data_has_data_field(self):
+        text = "<<<SECTION:habits>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["habits"])
+        chart = events_of(chunks, "chart_data")[0]
+        assert "data" in chart
+
+    def test_habits_chart_contains_weekday_data(self):
+        text = "<<<SECTION:habits>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["habits"])
+        chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "habits")
+        assert "weekday_spend" in chart["data"]
+
+    def test_price_anomalies_chart_contains_anomalies(self):
+        text = "<<<SECTION:price_anomalies>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["price_anomalies"])
+        chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "price_anomalies")
+        assert "price_anomalies" in chart["data"]
+
+    def test_inflation_chart_contains_price_stats(self):
+        text = "<<<SECTION:inflation>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["inflation"])
+        chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "inflation")
+        assert "price_inflation" in chart["data"]
+
+    def test_typical_basket_chart_contains_monthly(self):
+        text = "<<<SECTION:typical_basket>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["typical_basket"])
+        chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "typical_basket")
+        assert "typical_basket" in chart["data"]
+
+    def test_basket_profiles_chart_contains_basket_sample(self):
+        text = "<<<SECTION:basket_profiles>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["basket_profiles"])
+        chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "basket_profiles")
+        assert "basket_sample" in chart["data"]
+
+    def test_unusual_receipts_chart_contains_basket_sample(self):
+        text = "<<<SECTION:unusual_receipts>>>\nContent.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["unusual_receipts"])
+        chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "unusual_receipts")
+        assert "basket_sample" in chart["data"]
+
+    def test_chart_data_only_for_selected_sections(self):
+        text = "<<<SECTION:habits>>>\nA.\n<<<END>>>"
+        chunks = run_with_mock(text, selected=["habits"])
+        keys = {e["key"] for e in events_of(chunks, "chart_data")}
+        assert "inflation" not in keys
+
+    def test_no_chart_data_when_stopped_before_stream(self):
+        import threading
+        stop = threading.Event()
+        stop.set()
+        with patch("lidl.ai._build_payload"):
+            chunks = list(stream_analysis(selected_sections=["habits"], stop_event=stop))
+        assert not events_of(chunks, "chart_data")
