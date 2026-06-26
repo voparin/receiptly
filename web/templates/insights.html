@@ -100,7 +100,10 @@
 <div id="error" style="display:none;margin-top:20px;background:var(--surface);border:1px solid var(--red);
      border-radius:var(--radius);padding:10px 16px;color:var(--red);font-size:13px"></div>
 
-<div id="results" style="margin-top:32px"></div>
+<div id="resultsHeader" style="display:none;margin-top:40px;padding-top:24px;border-top:1px solid var(--border)">
+  <span style="color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em">Results</span>
+</div>
+<div id="results"></div>
 {% endblock %}
 
 {% block scripts %}
@@ -204,17 +207,18 @@ function addSectionRow(key, title) {
 function renderSection(key, title, markdown) {
   const results = document.getElementById('results');
   const isFirst = results.children.length === 0;
+  if (isFirst) {
+    document.getElementById('resultsHeader').style.display = 'block';
+  }
   const div = document.createElement('div');
   div.className = 'section';
   div.id = 'result-' + key;
   div.innerHTML = `<div class="section-title">${title}</div>
     <div class="insight-body">${marked.parse(markdown)}</div>`;
   results.appendChild(div);
-  if (isFirst) {
-    results.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } else {
-    div.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
+  // Use window.scrollTo for reliable cross-browser scroll
+  const y = div.getBoundingClientRect().top + window.scrollY - 16;
+  window.scrollTo({ top: y, behavior: 'smooth' });
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -240,6 +244,7 @@ async function runAnalysis() {
   document.getElementById('stopBtn').textContent = 'Stop';
   document.getElementById('error').style.display = 'none';
   document.getElementById('results').innerHTML = '';
+  document.getElementById('resultsHeader').style.display = 'none';
   document.getElementById('log').innerHTML = '';
   document.getElementById('sectionList').innerHTML = '';
   document.getElementById('tokenCount').textContent = '0';
