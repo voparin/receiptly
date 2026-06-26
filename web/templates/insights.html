@@ -51,6 +51,7 @@
         {% for key, title in all_sections %}
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
           <input type="checkbox" class="section-check" value="{{ key }}" checked
+                 autocomplete="off"
                  style="accent-color:var(--accent);width:14px;height:14px">
           {{ title }}
         </label>
@@ -83,6 +84,11 @@
       <div style="background:var(--surface2);border-radius:4px;height:4px;overflow:hidden">
         <div id="tokenFill" style="background:var(--accent);height:100%;width:0%;transition:width .3s"></div>
       </div>
+      <div id="livePreview"
+           style="margin-top:8px;background:var(--surface2);border:1px solid var(--border);
+                  border-radius:var(--radius);padding:10px 12px;font-size:11px;font-family:monospace;
+                  color:var(--muted);line-height:1.6;max-height:80px;overflow:hidden;
+                  white-space:pre-wrap;word-break:break-word;display:none"></div>
     </div>
   </div>
   <div>
@@ -268,6 +274,10 @@ async function runAnalysis() {
       sections.push({ key: msg.key, title: msg.title, state: 'pending' });
       addSectionRow(msg.key, msg.title);
       if (sections.length === 1) setSection(msg.key, 'running');
+    } else if (msg.type === 'text') {
+      const preview = document.getElementById('livePreview');
+      preview.style.display = 'block';
+      preview.textContent = (preview.textContent + msg.chunk).slice(-300);
     } else if (msg.type === 'token') {
       document.getElementById('tokenBar').style.display = 'block';
       document.getElementById('tokenCount').textContent = msg.count.toLocaleString();
@@ -278,6 +288,7 @@ async function runAnalysis() {
       const s = sections.find(s => s.key === msg.key);
       logLine(`✓ ${s ? s.title : msg.key}`, 'var(--green)');
       renderSection(msg.key, s ? s.title : msg.key, msg.markdown);
+      document.getElementById('livePreview').textContent = '';
       const next = sections.find(s => s.state === 'pending');
       if (next) setSection(next.key, 'running');
     } else if (msg.type === 'stopped') {
@@ -311,6 +322,7 @@ async function runAnalysis() {
     running = false;
     currentRunId = "";
     currentEs = null;
+    document.getElementById('livePreview').style.display = 'none';
     document.getElementById('runBtn').disabled = false;
     document.getElementById('runBtn').textContent = 'Re-run analysis';
     document.getElementById('stopBtn').style.display = 'none';

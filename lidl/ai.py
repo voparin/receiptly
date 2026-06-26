@@ -188,6 +188,9 @@ def stream_analysis(
                 buffer += text
                 total_tokens += len(text)
 
+                # Emit raw text chunk for live preview
+                yield _emit({"type": "text", "chunk": text})
+
                 if total_tokens % 200 < len(text):
                     yield _emit({"type": "token", "count": total_tokens})
 
