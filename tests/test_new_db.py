@@ -3,62 +3,15 @@ Tests for newer db.py functions:
   list_items, list_receipts, receipt_item_summary,
   item_weekday_counts, item_price_stats, price_anomalies,
   and all *_range date-filtered variants.
-
-Uses the same RECEIPTS/ITEMS fixture as test_analytics.py.
 """
 import pytest
 from lidl import db
-
-# ── Shared fixture data ───────────────────────────────────────────────────────
-
-RECEIPTS = [
-    {"id": "r-001", "date": "2023-01-05T10:00:00", "store_name": "LIDL Bp Váci",
-     "store_address": "Váci út 1", "total": 2000.0, "currency": "HUF"},  # Thursday (wd=4)
-    {"id": "r-002", "date": "2023-01-12T11:00:00", "store_name": "LIDL Bp Váci",
-     "store_address": "Váci út 1", "total": 3000.0, "currency": "HUF"},  # Thursday (wd=4)
-    {"id": "r-003", "date": "2023-02-04T09:00:00", "store_name": "LIDL Bp Király",
-     "store_address": "Király út 1", "total": 1500.0, "currency": "HUF"},  # Saturday (wd=6)
-    {"id": "r-004", "date": "2024-01-10T08:00:00", "store_name": "LIDL Bp Váci",
-     "store_address": "Váci út 1", "total": 4000.0, "currency": "HUF"},  # Wednesday (wd=3)
-    {"id": "r-005", "date": "2024-02-15T14:00:00", "store_name": "LIDL Bp Király",
-     "store_address": "Király út 1", "total": 2500.0, "currency": "HUF"},  # Thursday (wd=4)
-]
-
-ITEMS = {
-    "r-001": [
-        {"name": "BANAN KG", "quantity": 1.0, "unit_price": 500.0, "amount": 500.0,  "tax_group": "C", "discount": 0},
-        {"name": "KIFLI",    "quantity": 4.0, "unit_price": 100.0, "amount": 400.0,  "tax_group": "C", "discount": 0},
-        {"name": "TEJ",      "quantity": 1.0, "unit_price": 350.0, "amount": 350.0,  "tax_group": "B", "discount": 0},
-    ],
-    "r-002": [
-        {"name": "BANAN KG", "quantity": 1.5, "unit_price": 550.0, "amount": 825.0,  "tax_group": "C", "discount": 0},
-        {"name": "KIFLI",    "quantity": 4.0, "unit_price": 110.0, "amount": 440.0,  "tax_group": "C", "discount": 0},
-        {"name": "VAJ",      "quantity": 1.0, "unit_price": 799.0, "amount": 799.0,  "tax_group": "B", "discount": 0},
-    ],
-    "r-003": [
-        {"name": "BANAN KG", "quantity": 0.8, "unit_price": 520.0, "amount": 416.0,  "tax_group": "C", "discount": 0},
-        {"name": "ALMA KG",  "quantity": 1.0, "unit_price": 450.0, "amount": 450.0,  "tax_group": "C", "discount": 0},
-    ],
-    "r-004": [
-        {"name": "BANAN KG", "quantity": 1.2, "unit_price": 600.0, "amount": 720.0,  "tax_group": "C", "discount": 0},
-        {"name": "KIFLI",    "quantity": 4.0, "unit_price": 120.0, "amount": 480.0,  "tax_group": "C", "discount": 0},
-        {"name": "TEJ",      "quantity": 2.0, "unit_price": 380.0, "amount": 760.0,  "tax_group": "B", "discount": 0},
-    ],
-    "r-005": [
-        {"name": "KIFLI",    "quantity": 4.0, "unit_price": 125.0, "amount": 500.0,  "tax_group": "C", "discount": 0},
-        {"name": "TEJ",      "quantity": 1.0, "unit_price": 390.0, "amount": 390.0,  "tax_group": "B", "discount": 0},
-        {"name": "VAJ",      "quantity": 1.0, "unit_price": 849.0, "amount": 849.0,  "tax_group": "B", "discount": 0},
-    ],
-}
+from tests.conftest import RECEIPTS, ITEMS
 
 
 @pytest.fixture
-def tmp_db(tmp_path):
-    path = str(tmp_path / "test.db")
-    db.init(path)
-    for r in RECEIPTS:
-        db.upsert_receipt(r, ITEMS[r["id"]], path)
-    return path
+def tmp_db(seeded_db):
+    return seeded_db
 
 
 # ── list_items ────────────────────────────────────────────────────────────────
@@ -164,11 +117,16 @@ class TestReceiptItemSummary:
         rows = db.receipt_item_summary(limit=10, path=tmp_db)
         for r in rows:
             assert len(r["top_items"]) <= 3
+            # Items must be a list of strings (names), not empty dicts
+            assert all(isinstance(name, str) and name for name in r["top_items"])
 
     def test_top_items_ordered_by_amount_desc(self, tmp_db):
-        # r-001 has BANAN(500), KIFLI(400), TEJ(350) — top item should be BANAN
+        # r-001: BANAN(500) > KIFLI(400) > TEJ(350) — must be in this order
         rows = {r["id"]: r for r in db.receipt_item_summary(limit=10, path=tmp_db)}
-        assert rows["r-001"]["top_items"][0] == "BANAN KG"
+        r001 = rows["r-001"]["top_items"]
+        assert r001[0] == "BANAN KG"
+        assert r001[1] == "KIFLI"
+        assert r001[2] == "TEJ"
 
     def test_total_matches_receipt(self, tmp_db):
         rows = {r["id"]: r for r in db.receipt_item_summary(limit=10, path=tmp_db)}

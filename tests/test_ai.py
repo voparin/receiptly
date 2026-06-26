@@ -359,48 +359,77 @@ class TestChartDataEvents:
         chunks = run_with_mock(text, selected=["habits"])
         chart = events_of(chunks, "chart_data")[0]
         assert "data" in chart
+        assert isinstance(chart["data"], dict)
 
-    def test_habits_chart_contains_weekday_data(self):
+    def test_habits_chart_weekday_data_is_list_of_dicts(self):
         text = "<<<SECTION:habits>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["habits"])
         chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "habits")
-        assert "weekday_spend" in chart["data"]
+        weekday = chart["data"]["weekday_spend"]
+        assert isinstance(weekday, list)
+        assert len(weekday) > 0
+        row = weekday[0]
+        assert "weekday" in row and "spend" in row and "receipts" in row
 
-    def test_price_anomalies_chart_contains_anomalies(self):
+    def test_price_anomalies_data_has_correct_schema(self):
         text = "<<<SECTION:price_anomalies>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["price_anomalies"])
         chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "price_anomalies")
-        assert "price_anomalies" in chart["data"]
+        anomalies = chart["data"]["price_anomalies"]
+        assert isinstance(anomalies, list)
+        assert len(anomalies) > 0
+        row = anomalies[0]
+        for field in ("name", "pct_above", "price", "avg", "date"):
+            assert field in row, f"Missing field: {field}"
 
-    def test_inflation_chart_contains_price_stats(self):
+    def test_inflation_data_has_correct_schema(self):
         text = "<<<SECTION:inflation>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["inflation"])
         chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "inflation")
-        assert "price_inflation" in chart["data"]
+        items = chart["data"]["price_inflation"]
+        assert isinstance(items, list)
+        assert len(items) > 0
+        row = items[0]
+        for field in ("name", "first_price", "last_price", "first_date", "last_date"):
+            assert field in row, f"Missing field: {field}"
 
-    def test_typical_basket_chart_contains_monthly(self):
+    def test_typical_basket_data_has_monthly_list(self):
         text = "<<<SECTION:typical_basket>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["typical_basket"])
         chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "typical_basket")
-        assert "typical_basket" in chart["data"]
+        basket = chart["data"]["typical_basket"]
+        assert isinstance(basket, dict)
+        assert "monthly" in basket
+        # monthly can be empty list in test payload — just validate it's a list
+        assert isinstance(basket["monthly"], list)
 
-    def test_basket_profiles_chart_contains_basket_sample(self):
+    def test_basket_profiles_data_has_sample_with_required_fields(self):
         text = "<<<SECTION:basket_profiles>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["basket_profiles"])
         chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "basket_profiles")
-        assert "basket_sample" in chart["data"]
+        samples = chart["data"]["basket_sample"]
+        assert isinstance(samples, list)
+        assert len(samples) > 0
+        row = samples[0]
+        for field in ("id", "date", "total", "top_items"):
+            assert field in row, f"Missing field: {field}"
 
-    def test_unusual_receipts_chart_contains_basket_sample(self):
+    def test_unusual_receipts_has_monthly_spend(self):
         text = "<<<SECTION:unusual_receipts>>>\nContent.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["unusual_receipts"])
         chart = next(e for e in events_of(chunks, "chart_data") if e["key"] == "unusual_receipts")
-        assert "basket_sample" in chart["data"]
+        monthly = chart["data"]["monthly_spend"]
+        assert isinstance(monthly, list)
+        assert len(monthly) > 0
+        row = monthly[0]
+        for field in ("month", "spend", "receipts"):
+            assert field in row, f"Missing field: {field}"
 
     def test_chart_data_only_for_selected_sections(self):
         text = "<<<SECTION:habits>>>\nA.\n<<<END>>>"
         chunks = run_with_mock(text, selected=["habits"])
         keys = {e["key"] for e in events_of(chunks, "chart_data")}
-        assert "inflation" not in keys
+        assert keys == {"habits"}  # exactly habits, nothing else
 
     def test_no_chart_data_when_stopped_before_stream(self):
         import threading

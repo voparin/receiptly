@@ -134,21 +134,50 @@ class TestCoOccurrenceSelection:
 # ── Recency weighting ─────────────────────────────────────────────────────────
 
 class TestRecencyWeighting:
-    def test_score_field_present(self, smart_db):
+    def test_score_field_present_and_positive(self, smart_db):
         result = db.smart_basket_inflation(path=smart_db)
         for item in result["basket"]:
             assert "score" in item
             assert item["score"] > 0
 
-    def test_items_in_recent_receipts_have_higher_score(self, smart_db):
-        # BANAN appears in all 10 recent + 5 old = high score
-        # We can't compare without a control, but score must be > raw count
-        result = db.smart_basket_inflation(path=smart_db)
-        banan = next((b for b in result["basket"] if "BANAN" in b["canonical"].upper()), None)
-        if banan:
-            # 10 recent × weight + 5 old × lower weight > 10 (raw count)
-            assert banan["score"] > 10
+    def test_recency_weighting_formula(self, tmp_path):
+        """
+        Purchases in last 90 days score ×3 each.
+        Verify: 6 recent purchases score higher than 2 recent purchases.
+        """
+        from datetime import datetime, timezone, timedelta
+        path = str(tmp_path / "weight.db")
+        db.init(path)
 
+        today = datetime.now(timezone.utc)
+        recent = (today - timedelta(days=30)).strftime("%Y-%m-%dT10:00:00")
+
+        for i in range(6):
+            db.upsert_receipt(
+                {"id": f"hf-{i}", "date": recent, "store_name": "LIDL",
+                 "store_address": "", "total": 500.0, "currency": "HUF"},
+                [{"name": "HIGH FREQ ITEM", "quantity": 1.0, "unit_price": 500.0,
+                  "amount": 500.0, "tax_group": "C", "discount": 0}],
+                path,
+            )
+
+        for i in range(2):
+            db.upsert_receipt(
+                {"id": f"lf-{i}", "date": recent, "store_name": "LIDL",
+                 "store_address": "", "total": 500.0, "currency": "HUF"},
+                [{"name": "LOW FREQ ITEM", "quantity": 1.0, "unit_price": 500.0,
+                  "amount": 500.0, "tax_group": "C", "discount": 0}],
+                path,
+            )
+
+        result = db.smart_basket_inflation(min_pct=0.01, path=path)
+        scores = {b["canonical"]: b["score"] for b in result["basket"]}
+
+        assert "HIGH FREQ ITEM" in scores, f"basket keys: {list(scores)}"
+        assert "LOW FREQ ITEM" in scores, f"basket keys: {list(scores)}"
+        assert scores["HIGH FREQ ITEM"] == pytest.approx(18.0)  # 6 × 3
+        assert scores["LOW FREQ ITEM"]  == pytest.approx(6.0)   # 2 × 3
+        assert scores["HIGH FREQ ITEM"] > scores["LOW FREQ ITEM"]
 
 # ── Monthly cost with canonical names ────────────────────────────────────────
 

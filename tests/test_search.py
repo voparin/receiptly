@@ -1,3 +1,9 @@
+"""
+Tests for lidl/search.py — the fuzzy search layer on top of db.search_items().
+
+Exact substring/case-insensitive/partial matching is covered by test_db.py::TestSearch.
+This file focuses exclusively on the fuzzy fallback behaviour.
+"""
 import pytest
 from lidl import db
 from lidl.search import search
@@ -26,35 +32,27 @@ def tmp_db(tmp_path):
     return path
 
 
-class TestExactSearch:
-    def test_finds_by_substring(self, tmp_db):
-        results = search("Banana", tmp_db)
+class TestFuzzyFallback:
+    def test_typo_is_corrected_to_exact_item(self, tmp_db):
+        # "Bananaa" has no SQL LIKE match → falls back to fuzzy → must return "Banana"
+        results = search("Bananaa", tmp_db)
         assert len(results) == 1
         assert results[0]["name"] == "Banana"
 
-    def test_case_insensitive(self, tmp_db):
-        results = search("banana", tmp_db)
-        assert len(results) == 1
-
-    def test_partial_substring(self, tmp_db):
-        results = search("milk", tmp_db)
-        assert len(results) == 1
-        assert "Milk" in results[0]["name"]
-
-
-class TestFuzzyFallback:
-    def test_typo_is_corrected(self, tmp_db):
-        # "Bananaa" should fuzzy-match "Banana"
-        results = search("Bananaa", tmp_db)
-        assert len(results) >= 1
-        assert any("Banana" in r["name"] for r in results)
-
-    def test_no_match_returns_empty(self, tmp_db):
+    def test_fuzzy_does_not_return_unrelated_items(self, tmp_db):
+        # A query with no close match at all returns empty, not garbage
         results = search("zzznomatch", tmp_db)
         assert results == []
 
-    def test_empty_db_returns_empty(self, tmp_path):
+    def test_fuzzy_on_empty_db_returns_empty(self, tmp_path):
         path = str(tmp_path / "empty.db")
         db.init(path)
         results = search("banana", path)
         assert results == []
+
+    def test_sql_match_takes_priority_over_fuzzy(self, tmp_db):
+        # "Apple" is an exact substring hit — fuzzy should NOT be invoked
+        # (verify by checking the result is specific and correct)
+        results = search("Apple", tmp_db)
+        assert len(results) == 1
+        assert results[0]["name"] == "Apple Juice"

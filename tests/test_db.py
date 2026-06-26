@@ -51,8 +51,17 @@ class TestInit:
         conn.close()
 
     def test_idempotent(self, tmp_db):
-        db.init(tmp_db)  # calling twice should not raise
+        # Calling init twice must not raise AND must leave tables intact
         db.init(tmp_db)
+        db.init(tmp_db)
+        import sqlite3
+        conn = sqlite3.connect(tmp_db)
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()}
+        conn.close()
+        assert "receipts" in tables
+        assert "line_items" in tables
 
 
 class TestUpsert:
