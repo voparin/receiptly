@@ -25,14 +25,14 @@
 {% endif %}
 
 <div class="table-wrap">
-  <table>
+  <table data-sortable="true">
     <thead><tr>
-      <th>Item</th>
-      <th class="r">Qty</th>
-      <th class="r">Unit price</th>
-      <th class="r">Amount</th>
-      <th>Tax</th>
-      <th class="r">Discount</th>
+      <th data-sort="name">Item</th>
+      <th class="r" data-sort="qty" data-sort-type="num">Qty</th>
+      <th class="r" data-sort="unit_price" data-sort-type="num">Unit price</th>
+      <th class="r" data-sort="amount" data-sort-type="num">Amount</th>
+      <th data-sort="tax">Tax</th>
+      <th class="r" data-sort="discount" data-sort-type="num">Discount</th>
     </tr></thead>
     <tbody>
       {% for item in items %}

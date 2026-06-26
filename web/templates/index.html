@@ -31,11 +31,11 @@
 <div class="section">
   <div class="section-title">Top 10 most purchased items</div>
   <div class="table-wrap">
-    <table>
+    <table data-sortable="true">
       <thead><tr>
-        <th>Item</th>
-        <th class="r">Times bought</th>
-        <th class="r">Total spent (Ft)</th>
+        <th data-sort="name">Item</th>
+        <th class="r" data-sort="times" data-sort-type="num">Times bought</th>
+        <th class="r" data-sort="total_spent" data-sort-type="num">Total spent (Ft)</th>
       </tr></thead>
       <tbody>
         {% for item in stats.top_items %}

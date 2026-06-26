@@ -14,11 +14,11 @@
 {% else %}
 <div class="section-title">{{ pairs | length }} pair{{ 's' if pairs | length != 1 }} bought together ≥ {{ min_support }} times</div>
 <div class="table-wrap">
-  <table>
+  <table data-sortable="true">
     <thead><tr>
-      <th>Item A</th>
-      <th>Item B</th>
-      <th class="r">Times together</th>
+      <th data-sort="item_a">Item A</th>
+      <th data-sort="item_b">Item B</th>
+      <th class="r" data-sort="times" data-sort-type="num">Times together</th>
     </tr></thead>
     <tbody>
       {% for r in pairs %}

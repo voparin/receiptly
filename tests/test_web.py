@@ -13,6 +13,7 @@ Covers:
 - Insights stop: known run_id → 200, unknown → 404
 - Sync POST redirects to /
 - Pagination params passed through
+- Client-side sortable tables: data-sort attributes present on all sortable tables
 """
 import json
 import os
@@ -358,3 +359,108 @@ class TestStatsData:
         assert r.status_code == 200
         # No results shown when no item queried
         assert "No purchases found" not in r.text  # form shown, not error
+
+
+# ── Sortable tables ───────────────────────────────────────────────────────────
+
+class TestSortableTables:
+    """
+    Client-side sorting is implemented by:
+    - Adding data-sort="<col>" to each <th> in sortable tables
+    - Adding data-sortable="true" to the <table> element
+    - A shared JS function in base.html that wires up click handlers
+
+    These tests verify the HTML structure that the JS relies on.
+    They don't test the JS behaviour itself (that's Level 2 / Playwright).
+    """
+
+    def _sortable_headers(self, html: str) -> list[str]:
+        """Extract all data-sort values from the HTML."""
+        import re
+        return re.findall(r'data-sort="([^"]+)"', html)
+
+    def _has_sortable_table(self, html: str) -> bool:
+        return 'data-sortable="true"' in html
+
+    # search results table
+    def test_search_table_is_sortable(self, client):
+        r = client.get("/search?q=kifli")
+        assert self._has_sortable_table(r.text)
+
+    def test_search_table_has_sort_headers(self, client):
+        r = client.get("/search?q=kifli")
+        cols = self._sortable_headers(r.text)
+        assert "date" in cols
+        assert "name" in cols
+        assert "amount" in cols
+
+    # receipts list
+    def test_receipts_table_is_sortable(self, client):
+        r = client.get("/receipts")
+        assert self._has_sortable_table(r.text)
+
+    def test_receipts_table_has_sort_headers(self, client):
+        r = client.get("/receipts")
+        cols = self._sortable_headers(r.text)
+        assert "date" in cols
+        assert "total" in cols
+
+    # receipt detail (line items)
+    def test_receipt_detail_table_is_sortable(self, client):
+        r = client.get("/receipts/web-r-001")
+        assert self._has_sortable_table(r.text)
+
+    def test_receipt_detail_has_sort_headers(self, client):
+        r = client.get("/receipts/web-r-001")
+        cols = self._sortable_headers(r.text)
+        assert "name" in cols
+        assert "amount" in cols
+
+    # stats_spending — weekday and store tables
+    def test_stats_spending_tables_are_sortable(self, client):
+        r = client.get("/stats/spending")
+        assert self._has_sortable_table(r.text)
+
+    def test_stats_spending_has_sort_headers(self, client):
+        r = client.get("/stats/spending")
+        cols = self._sortable_headers(r.text)
+        assert "spend" in cols
+
+    # stats_price
+    def test_stats_price_table_is_sortable(self, client):
+        r = client.get("/stats/price?item=kifli")
+        assert self._has_sortable_table(r.text)
+
+    # stats_pairs
+    def test_stats_pairs_table_is_sortable(self, client):
+        r = client.get("/stats/pairs?min_support=1")
+        assert self._has_sortable_table(r.text)
+
+    # stats_yoy
+    def test_stats_yoy_table_is_sortable(self, client):
+        r = client.get("/stats/yoy")
+        assert self._has_sortable_table(r.text)
+
+    # stats_basket — both tables
+    def test_stats_basket_tables_are_sortable(self, client):
+        r = client.get("/stats/basket")
+        assert self._has_sortable_table(r.text)
+
+    def test_stats_basket_has_sort_headers(self, client):
+        r = client.get("/stats/basket")
+        cols = self._sortable_headers(r.text)
+        assert "times" in cols
+        assert "avg_price" in cols
+
+    # index top-items table
+    def test_index_top_items_table_is_sortable(self, client):
+        r = client.get("/")
+        assert self._has_sortable_table(r.text)
+
+    # JS sort function present in base
+    def test_sort_js_present_in_every_page(self, client):
+        for path in ["/", "/search?q=kifli", "/receipts",
+                     "/stats/spending", "/stats/yoy", "/stats/basket"]:
+            r = client.get(path)
+            assert "sortTable" in r.text, f"sortTable JS missing on {path}"
+

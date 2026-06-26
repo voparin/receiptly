@@ -50,11 +50,11 @@
   <div class="section">
     <div class="section-title">Basket composition</div>
     <div class="table-wrap">
-      <table>
+      <table data-sortable="true">
         <thead><tr>
-          <th>Item</th>
-          <th class="r">Times bought</th>
-          <th class="r">Avg price (Ft)</th>
+          <th data-sort="name">Item</th>
+          <th class="r" data-sort="times" data-sort-type="num">Times bought</th>
+          <th class="r" data-sort="avg_price" data-sort-type="num">Avg price (Ft)</th>
         </tr></thead>
         <tbody>
           {% for item in data.basket %}
@@ -72,12 +72,12 @@
   <div class="section">
     <div class="section-title">Monthly breakdown</div>
     <div class="table-wrap">
-      <table>
+      <table data-sortable="true">
         <thead><tr>
-          <th>Month</th>
-          <th class="r">Basket cost (Ft)</th>
-          <th class="r">Items tracked</th>
-          <th class="r">vs first month</th>
+          <th data-sort="month">Month</th>
+          <th class="r" data-sort="cost" data-sort-type="num">Basket cost (Ft)</th>
+          <th class="r" data-sort="items" data-sort-type="num">Items tracked</th>
+          <th class="r" data-sort="vs">vs first month</th>
         </tr></thead>
         <tbody>
           {% set first_cost = data.monthly[0].cost %}

@@ -13,12 +13,12 @@
 <div class="section">
   <div class="section-title">By day of week</div>
   <div class="table-wrap">
-    <table>
+    <table data-sortable="true">
       <thead><tr>
-        <th>Day</th>
-        <th class="r">Visits</th>
-        <th class="r">Total spend (Ft)</th>
-        <th class="r">Avg basket (Ft)</th>
+        <th data-sort="day">Day</th>
+        <th class="r" data-sort="visits" data-sort-type="num">Visits</th>
+        <th class="r" data-sort="spend" data-sort-type="num">Total spend (Ft)</th>
+        <th class="r" data-sort="avg" data-sort-type="num">Avg basket (Ft)</th>
       </tr></thead>
       <tbody>
         {% for r in weekday %}
@@ -37,12 +37,12 @@
 <div class="section">
   <div class="section-title">By store</div>
   <div class="table-wrap">
-    <table>
+    <table data-sortable="true">
       <thead><tr>
-        <th>Store</th>
-        <th class="r">Visits</th>
-        <th class="r">Total spend (Ft)</th>
-        <th class="r">Avg basket (Ft)</th>
+        <th data-sort="store">Store</th>
+        <th class="r" data-sort="visits" data-sort-type="num">Visits</th>
+        <th class="r" data-sort="spend" data-sort-type="num">Total spend (Ft)</th>
+        <th class="r" data-sort="avg" data-sort-type="num">Avg basket (Ft)</th>
       </tr></thead>
       <tbody>
         {% for r in stores %}

@@ -42,5 +42,63 @@
 </div>
 
 {% block scripts %}{% endblock %}
+
+<script>
+// ── Client-side table sorting ─────────────────────────────────────────────────
+// Any <table data-sortable="true"> gets click-to-sort on <th data-sort="col"> headers.
+// Numeric cells are sorted as numbers; others as strings (case-insensitive).
+// Click same header again to reverse order.
+
+function sortTable(table, colIndex, numeric) {
+  const tbody = table.querySelector('tbody');
+  const rows  = Array.from(tbody.querySelectorAll('tr'));
+  const th    = table.querySelectorAll('th')[colIndex];
+  const asc   = th.dataset.sortDir !== 'asc';
+
+  table.querySelectorAll('th').forEach(h => {
+    h.dataset.sortDir = '';
+    const label = h.dataset.sortLabel || h.textContent.replace(/[▾▴]/g, '').trim();
+    h.dataset.sortLabel = label;
+    h.textContent = h.dataset.sortActive === 'true' ? label : label;
+    h.dataset.sortActive = 'false';
+    h.style.cursor = 'pointer';
+    h.style.userSelect = 'none';
+  });
+
+  th.dataset.sortDir    = asc ? 'asc' : 'desc';
+  th.dataset.sortActive = 'true';
+  const arrow = asc ? ' ▴' : ' ▾';
+  th.textContent = (th.dataset.sortLabel || th.textContent.replace(/[▾▴]/g, '').trim()) + arrow;
+
+  rows.sort((a, b) => {
+    const cellA = a.querySelectorAll('td')[colIndex]?.textContent.trim() || '';
+    const cellB = b.querySelectorAll('td')[colIndex]?.textContent.trim() || '';
+    if (numeric) {
+      const na = parseFloat(cellA.replace(/[^0-9.-]/g, '')) || 0;
+      const nb = parseFloat(cellB.replace(/[^0-9.-]/g, '')) || 0;
+      return asc ? na - nb : nb - na;
+    }
+    return asc
+      ? cellA.localeCompare(cellB, undefined, { sensitivity: 'base' })
+      : cellB.localeCompare(cellA, undefined, { sensitivity: 'base' });
+  });
+
+  rows.forEach(r => tbody.appendChild(r));
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('table[data-sortable="true"]').forEach(table => {
+    table.querySelectorAll('th[data-sort]').forEach((th, _) => {
+      const headers = Array.from(table.querySelectorAll('th'));
+      const colIndex = headers.indexOf(th);
+      const numeric  = th.dataset.sortType === 'num';
+      th.style.cursor     = 'pointer';
+      th.style.userSelect = 'none';
+      th.dataset.sortLabel = th.textContent.trim();
+      th.addEventListener('click', () => sortTable(table, colIndex, numeric));
+    });
+  });
+});
+</script>
 </body>
 </html>

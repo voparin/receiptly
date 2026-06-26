@@ -8,13 +8,13 @@
 </div>
 
 <div class="table-wrap">
-  <table>
+  <table data-sortable="true">
     <thead><tr>
-      <th>Year</th>
-      <th class="r">Receipts</th>
-      <th class="r">Total spend (Ft)</th>
-      <th class="r">Avg basket (Ft)</th>
-      <th class="r">vs prev year</th>
+      <th data-sort="year">Year</th>
+      <th class="r" data-sort="receipts" data-sort-type="num">Receipts</th>
+      <th class="r" data-sort="spend" data-sort-type="num">Total spend (Ft)</th>
+      <th class="r" data-sort="avg" data-sort-type="num">Avg basket (Ft)</th>
+      <th class="r" data-sort="vs">vs prev year</th>
     </tr></thead>
     <tbody>
       {% for r in rows %}
