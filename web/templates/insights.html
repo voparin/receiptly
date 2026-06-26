@@ -216,6 +216,7 @@ function renderSection(key, title, markdown) {
   div.innerHTML = `<div class="section-title">${title}</div>
     <div class="insight-body">${marked.parse(markdown)}</div>`;
   results.appendChild(div);
+  wireInsightTables(div);
   // Use window.scrollTo for reliable cross-browser scroll
   const y = div.getBoundingClientRect().top + window.scrollY - 16;
   window.scrollTo({ top: y, behavior: 'smooth' });
