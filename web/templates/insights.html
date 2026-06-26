@@ -230,7 +230,7 @@ function renderSection(key, title, markdown) {
   div.id = 'result-' + key;
 
   const chartHtml = pendingChartData[key]
-    ? `<div class="chart-wrap" style="height:240px;margin-bottom:16px"><canvas id="ichart-${key}"></canvas></div>`
+    ? `<div class="chart-wrap" style="margin-bottom:16px"><canvas id="ichart-${key}" style="height:220px"></canvas></div>`
     : '';
 
   div.innerHTML = `<div class="section-title">${title}</div>
@@ -239,7 +239,11 @@ function renderSection(key, title, markdown) {
   results.appendChild(div);
 
   if (pendingChartData[key]) {
-    try { buildChart(key, pendingChartData[key]); } catch(e) { console.warn('chart', key, e); }
+    try {
+      buildChart(key, pendingChartData[key]);
+    } catch(e) {
+      console.error('Chart render error for', key, ':', e, '\nData:', pendingChartData[key]);
+    }
     delete pendingChartData[key];
   }
 
@@ -267,10 +271,10 @@ function buildChart(key, data) {
 }
 
 function chartHabits(ctx, data) {
-  const rows = (data.weekday_spend || []).slice().sort((a,b)=>a.weekday-b.weekday);
+  const rows = (data.weekday_spend || []);
   if (!rows.length) return;
   new Chart(ctx, { type:'bar', data:{
-    labels: rows.map(r=>WEEKDAYS[r.weekday]),
+    labels: rows.map(r => r.day || WEEKDAYS[r.weekday] || '?'),
     datasets:[
       { label:'Spend (Ft)', data:rows.map(r=>r.spend),
         backgroundColor:CHART_COLORS.blue, borderColor:CHART_COLORS.blueB, borderWidth:1 },

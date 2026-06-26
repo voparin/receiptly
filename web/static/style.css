@@ -181,7 +181,7 @@ td.muted { color: var(--muted); font-size: 12px; }
   padding: 20px;
   margin-bottom: 32px;
 }
-.chart-wrap canvas { max-height: 300px; }
+.chart-wrap canvas { max-height: 320px; }
 
 /* ── Pagination ── */
 .pagination { display: flex; gap: 8px; align-items: center; margin-top: 16px; }
