@@ -497,6 +497,186 @@ def typical_basket_inflation(top_n: int = 10, path: str | None = None) -> dict:
 
 
 
+def smart_basket_inflation(
+    min_pct: float = 0.20,
+    recent_days: int = 90,
+    path: str | None = None,
+) -> dict:
+    """
+    Build a heuristic typical basket and track its monthly cost.
+
+    Steps:
+    1. Fetch all item names and fuzzy-cluster variants (≥85% similarity)
+       into canonical names (most-purchased variant per cluster).
+    2. Score each canonical item with recency weighting:
+       purchases in last `recent_days` × 3, last year × 2, older × 1.
+    3. Select basket: canonical items present in ≥ min_pct of receipts
+       in the recent window (co-occurrence filter).
+       If no recent receipts exist, fall back to full history.
+    4. Build monthly cost series using canonical name aggregation.
+
+    Returns:
+      {
+        "basket": [{"canonical", "variants", "score", "co_occurrence_pct",
+                    "avg_price", "times"}, ...],
+        "monthly": [{"month", "cost", "items_priced"}, ...],
+        "inflation_pct": float | None,
+      }
+    """
+    from thefuzz import fuzz
+    from collections import defaultdict, Counter
+    from datetime import datetime, timezone, timedelta
+
+    empty = {"basket": [], "monthly": [], "inflation_pct": None}
+
+    with _conn(path) as db_conn:
+        # ── 1. Fetch all distinct item names with total purchase count ────────
+        all_items = db_conn.execute(
+            """SELECT name, COUNT(*) AS times, AVG(unit_price) AS avg_price
+               FROM line_items GROUP BY name COLLATE NOCASE ORDER BY times DESC"""
+        ).fetchall()
+
+        if not all_items:
+            return empty
+
+        names      = [r["name"] for r in all_items]
+        times_map  = {r["name"]: r["times"] for r in all_items}
+        price_map  = {r["name"]: r["avg_price"] for r in all_items}
+
+        # ── 2. Fuzzy-cluster variants into canonical names ────────────────────
+        assigned: dict[str, str] = {}   # name -> canonical
+        clusters: dict[str, list[str]] = {}  # canonical -> [variants]
+
+        for name in names:
+            if name in assigned:
+                continue
+            cluster = [name]
+            for other in names:
+                if other == name or other in assigned:
+                    continue
+                if fuzz.ratio(name, other) >= 85:
+                    cluster.append(other)
+            # Canonical = most-purchased variant in cluster
+            canonical = max(cluster, key=lambda n: times_map.get(n, 0))
+            clusters[canonical] = cluster
+            for n in cluster:
+                assigned[n] = canonical
+
+        # ── 3. Recency-weighted scores ────────────────────────────────────────
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        recent_cutoff = (datetime.now(timezone.utc) - timedelta(days=recent_days)).strftime("%Y-%m-%d")
+        year_cutoff   = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d")
+
+        purchase_rows = db_conn.execute(
+            """SELECT li.name, r.date
+               FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+               ORDER BY r.date"""
+        ).fetchall()
+
+        canonical_scores: dict[str, float] = defaultdict(float)
+        for row in purchase_rows:
+            canonical = assigned.get(row["name"], row["name"])
+            date_str  = row["date"][:10]
+            if date_str >= recent_cutoff:
+                canonical_scores[canonical] += 3
+            elif date_str >= year_cutoff:
+                canonical_scores[canonical] += 2
+            else:
+                canonical_scores[canonical] += 1
+
+        # ── 4. Co-occurrence: which canonicals appear in ≥ min_pct recent receipts ──
+        recent_receipt_items = db_conn.execute(
+            """SELECT r.id, li.name
+               FROM receipts r JOIN line_items li ON li.receipt_id = r.id
+               WHERE r.date >= ?""",
+            (recent_cutoff,),
+        ).fetchall()
+
+        # Fall back to full history if no recent receipts
+        if not recent_receipt_items:
+            recent_receipt_items = db_conn.execute(
+                "SELECT r.id, li.name FROM receipts r JOIN line_items li ON li.receipt_id = r.id"
+            ).fetchall()
+
+        recent_receipts_by_id: dict[str, set] = defaultdict(set)
+        for row in recent_receipt_items:
+            canonical = assigned.get(row["name"], row["name"])
+            recent_receipts_by_id[row["id"]].add(canonical)
+
+        n_recent = len(recent_receipts_by_id)
+        canonical_cooccurrence: Counter = Counter()
+        for items_in_receipt in recent_receipts_by_id.values():
+            for canonical in items_in_receipt:
+                canonical_cooccurrence[canonical] += 1
+
+        # ── 5. Build basket: canonicals above threshold, sorted by score ─────
+        basket = []
+        for canonical, cluster in clusters.items():
+            cooc = canonical_cooccurrence.get(canonical, 0)
+            pct  = cooc / n_recent if n_recent > 0 else 0
+            if pct < min_pct:
+                continue
+            avg_price = sum(price_map.get(v, 0) * times_map.get(v, 1)
+                            for v in cluster) / sum(times_map.get(v, 1) for v in cluster)
+            total_times = sum(times_map.get(v, 0) for v in cluster)
+            basket.append({
+                "canonical":          canonical,
+                "variants":           sorted(set(cluster)),
+                "score":              round(canonical_scores.get(canonical, 0), 1),
+                "co_occurrence_pct":  round(pct * 100, 1),
+                "avg_price":          round(avg_price, 1),
+                "times":              total_times,
+            })
+
+        basket.sort(key=lambda x: -x["score"])
+
+        if not basket:
+            return empty
+
+        basket_canonicals = {b["canonical"] for b in basket}
+
+        # ── 6. Monthly cost using canonical aggregation ────────────────────────
+        all_price_rows = db_conn.execute(
+            """SELECT strftime('%Y-%m', r.date) AS month, li.name, AVG(li.unit_price) AS avg_price
+               FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+               GROUP BY month, li.name COLLATE NOCASE
+               ORDER BY month"""
+        ).fetchall()
+
+    # Aggregate by canonical per month
+    from collections import defaultdict
+    month_canonical: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+    for row in all_price_rows:
+        canonical = assigned.get(row["name"], row["name"])
+        if canonical in basket_canonicals:
+            month_canonical[row["month"]][canonical].append(row["avg_price"])
+
+    monthly = []
+    for month in sorted(month_canonical.keys()):
+        canonicals_this_month = month_canonical[month]
+        cost = sum(sum(prices) / len(prices)
+                   for prices in canonicals_this_month.values())
+        monthly.append({
+            "month":        month,
+            "cost":         round(cost, 1),
+            "items_priced": len(canonicals_this_month),
+        })
+
+    # Inflation: first vs last month
+    if len(monthly) > 1:
+        first, last = monthly[0]["cost"], monthly[-1]["cost"]
+        inflation_pct = round((last - first) / first * 100, 1) if first else None
+    else:
+        inflation_pct = None
+
+    return {
+        "basket":        basket,
+        "monthly":       monthly,
+        "inflation_pct": inflation_pct,
+    }
+
+
+
 def monthly_spend(path: str | None = None) -> list[dict]:
     """Spend and receipt count per calendar month, oldest first."""
     with _conn(path) as db:

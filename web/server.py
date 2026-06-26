@@ -136,11 +136,11 @@ async def stats_pairs(min_support: int = 5):
 
 
 @app.get("/stats/basket", response_class=HTMLResponse)
-async def stats_basket(top_n: int = 10):
-    if top_n < 1 or top_n > 30:
-        top_n = 10
-    data = _db().typical_basket_inflation(top_n=top_n)
-    return _render("stats_basket.html", path="/stats/basket", data=data, top_n=top_n)
+async def stats_basket(top_n: int = 10, min_pct: int = 20):
+    if min_pct < 1 or min_pct > 100:
+        min_pct = 20
+    data = _db().smart_basket_inflation(min_pct=min_pct / 100)
+    return _render("stats_basket.html", path="/stats/basket", data=data, min_pct=min_pct)
 
 
 @app.get("/stats/yoy", response_class=HTMLResponse)

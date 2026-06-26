@@ -61,7 +61,7 @@ def _build_payload(since: str | None = None, until: str | None = None,
     prices    = db.item_price_stats(top_n=20, path=db_path)
     anomalies = db.price_anomalies_range(since, until, path=db_path)
     yoy       = db.yoy_spend(db_path)
-    basket_inflation = db.typical_basket_inflation(top_n=15, path=db_path)
+    basket_inflation = db.smart_basket_inflation(path=db_path)
 
     date_label = ""
     if since or until:

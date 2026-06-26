@@ -2,17 +2,22 @@
 {% block title %}Typical Basket — Lidl Invoices{% endblock %}
 {% block content %}
 <h1>Typical basket</h1>
+<p style="color:var(--muted);font-size:13px;margin-bottom:20px">
+  Items are selected by co-occurrence — products you actually buy together, not just frequently.
+  Name variants (e.g. <em>NOSZTALGIA KIFLI</em> / <em>NOSZTALG KIFLI</em>) are merged automatically.
+</p>
 
 <form method="get" action="/stats/basket"
       style="display:flex;align-items:center;gap:10px;margin-bottom:24px;font-size:13px">
-  <label style="color:var(--muted)">Basket size (top items):</label>
-  <input type="number" name="top_n" value="{{ top_n }}" min="3" max="30"
-         class="search-input" style="max-width:80px;padding:5px 10px">
+  <label style="color:var(--muted)">Include items present in at least</label>
+  <input type="number" name="min_pct" value="{{ min_pct }}" min="1" max="100"
+         class="search-input" style="max-width:70px;padding:5px 10px">
+  <label style="color:var(--muted)">% of recent receipts</label>
   <button class="btn" type="submit" style="padding:6px 16px">Apply</button>
 </form>
 
 {% if not data.basket %}
-  <div class="empty">No data. Run <strong>lidl sync</strong> first.</div>
+  <div class="empty">No basket could be built. Try lowering the threshold or run <strong>lidl sync</strong>.</div>
 {% else %}
 
 {% if data.inflation_pct is not none %}
@@ -53,15 +58,26 @@
       <table data-sortable="true">
         <thead><tr>
           <th data-sort="name">Item</th>
-          <th class="r" data-sort="times" data-sort-type="num">Times bought</th>
+          <th class="r" data-sort="cooc" data-sort-type="num">In receipts</th>
+          <th class="r" data-sort="score" data-sort-type="num">Score</th>
           <th class="r" data-sort="avg_price" data-sort-type="num">Avg price (Ft)</th>
+          <th class="r" data-sort="times" data-sort-type="num">Times bought</th>
         </tr></thead>
         <tbody>
           {% for item in data.basket %}
           <tr>
-            <td><a href="/search?q={{ item.name | urlencode }}">{{ item.name }}</a></td>
-            <td class="r">{{ item.times }}</td>
+            <td>
+              <a href="/search?q={{ item.canonical | urlencode }}">{{ item.canonical }}</a>
+              {% if item.variants | length > 1 %}
+              <span class="badge" style="margin-left:4px" title="{{ item.variants | join(', ') }}">
+                +{{ item.variants | length - 1 }} variant{{ 's' if item.variants | length > 2 else '' }}
+              </span>
+              {% endif %}
+            </td>
+            <td class="r">{{ item.co_occurrence_pct }}%</td>
+            <td class="r muted">{{ item.score }}</td>
             <td class="r green">{{ fmt(item.avg_price) }}</td>
+            <td class="r muted">{{ item.times }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -105,16 +121,13 @@
 {% if data.monthly %}
 <script>
 const d = {{ data.monthly | tojson }};
-const labels = d.map(r => r.month);
-const costs  = d.map(r => r.cost);
-
 new Chart(document.getElementById('basketChart'), {
   type: 'line',
   data: {
-    labels,
+    labels: d.map(r => r.month),
     datasets: [{
       label: 'Basket cost (Ft)',
-      data: costs,
+      data: d.map(r => r.cost),
       borderColor: 'rgba(79,142,247,0.9)',
       backgroundColor: 'rgba(79,142,247,0.1)',
       pointRadius: 4,
