@@ -19,7 +19,7 @@ SECTIONS = [
 
 def _system_prompt(selected_keys: list[str]) -> str:
     section_template = "\n".join(
-        f"###SECTION:{key}###\n<markdown analysis here>"
+        f"<<<SECTION:{key}>>>\n<markdown analysis here>"
         for key, _ in SECTIONS if key in selected_keys
     )
     return f"""You are a personal shopping analyst. You will receive structured data from a
@@ -28,13 +28,15 @@ Hungarian Lidl Plus loyalty app covering several years of grocery receipts.
 Analyse the data and produce exactly the requested sections in this exact format:
 
 {section_template}
-###END###
+<<<END>>>
 
 Rules:
 - Output only the requested sections, in the order shown, no extra text before or after.
 - Each section: use **bold**, bullet lists, and tables where helpful.
+- You MAY use markdown headings (##, ###) freely inside section content.
 - Write in English. Reference actual item names, dates, and numbers from the data.
-- Do not invent data. If insufficient data for a section, say so briefly."""
+- Do not invent data. If insufficient data for a section, say so briefly.
+- IMPORTANT: Use ONLY <<<SECTION:key>>> and <<<END>>> as delimiters. Never use these strings for any other purpose."""
 
 
 def _client():
@@ -196,10 +198,10 @@ def stream_analysis(
 
                 while True:
                     if current_key is None:
-                        start = buffer.find("###SECTION:")
+                        start = buffer.find("<<<SECTION:")
                         if start == -1:
                             break
-                        end = buffer.find("###", start + 11)
+                        end = buffer.find(">>>", start + 11)
                         if end == -1:
                             break
                         current_key = buffer[start + 11:end].strip()
@@ -210,7 +212,7 @@ def stream_analysis(
                         title = next((t for k, t in active if k == current_key), current_key)
                         yield _emit({"type": "status", "message": f"Writing: {title}…"})
                     else:
-                        next_delim = buffer.find("###")
+                        next_delim = buffer.find("<<<")
                         if next_delim == -1:
                             safe = max(0, len(buffer) - 15)
                             current_buf += buffer[:safe]
@@ -226,7 +228,7 @@ def stream_analysis(
                             })
                             current_key = None
                             current_buf = ""
-                            if buffer.startswith("###END###"):
+                            if buffer.startswith("<<<END>>>"):
                                 buffer = buffer[9:]
                                 break
 
