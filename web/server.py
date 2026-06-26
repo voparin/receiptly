@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -22,6 +23,7 @@ _jinja = Environment(
 
 _WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 _sync_status = {"running": False, "message": ""}
+_active_runs: dict[str, threading.Event] = {}  # run_id -> stop event
 
 
 def _fmt(value: float) -> str:
@@ -167,23 +169,44 @@ async def insights_stream(
     since: str = "",
     until: str = "",
     sections: str = "",
+    run_id: str = "",
 ):
     from lidl.ai import stream_analysis
     selected = [s.strip() for s in sections.split(",") if s.strip()] or None
 
+    stop_event = threading.Event()
+    if run_id:
+        _active_runs[run_id] = stop_event
+
     def _generate():
-        for chunk in stream_analysis(
-            since=since or None,
-            until=until or None,
-            selected_sections=selected,
-        ):
-            yield chunk
+        try:
+            for chunk in stream_analysis(
+                since=since or None,
+                until=until or None,
+                selected_sections=selected,
+                stop_event=stop_event,
+            ):
+                if stop_event.is_set():
+                    yield f"data: {json.dumps({'type': 'stopped'})}\n\n"
+                    return
+                yield chunk
+        finally:
+            _active_runs.pop(run_id, None)
 
     return StreamingResponse(
         _generate(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/insights/stop/{run_id}")
+async def insights_stop(run_id: str):
+    event = _active_runs.get(run_id)
+    if event:
+        event.set()
+        return JSONResponse({"ok": True})
+    return JSONResponse({"ok": False, "error": "Run not found"}, status_code=404)
 
 
 # ── Sync ──────────────────────────────────────────────────────────────────────

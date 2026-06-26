@@ -3,6 +3,7 @@ AI-powered analysis of purchase data using Claude.
 """
 import json
 import os
+import threading
 from typing import Iterator
 
 _WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -97,6 +98,7 @@ def stream_analysis(
     since: str | None = None,
     until: str | None = None,
     selected_sections: list[str] | None = None,
+    stop_event: threading.Event | None = None,
     db_path: str | None = None,
 ) -> Iterator[str]:
     """
@@ -105,11 +107,15 @@ def stream_analysis(
       {"type": "section_start", "key": "habits", "title": "Shopping habits"}
       {"type": "section_done",  "key": "habits", "markdown": "..."}
       {"type": "token",         "count": 42}
+      {"type": "stopped"}
       {"type": "error",         "message": "..."}
       {"type": "done"}
     """
     def _emit(obj: dict) -> str:
         return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+    def _stopped() -> bool:
+        return stop_event is not None and stop_event.is_set()
 
     active = [
         (k, t) for k, t in SECTIONS
@@ -124,12 +130,16 @@ def stream_analysis(
         date_label = f" ({since or 'start'} → {until or 'now'})"
 
     yield _emit({"type": "status", "message": f"Querying database{date_label}…"})
+    if _stopped():
+        yield _emit({"type": "stopped"}); return
 
     try:
         payload = _build_payload(since, until, db_path)
     except Exception as e:
-        yield _emit({"type": "error", "message": f"Data preparation failed: {e}"})
-        return
+        yield _emit({"type": "error", "message": f"Data preparation failed: {e}"}); return
+
+    if _stopped():
+        yield _emit({"type": "stopped"}); return
 
     n_receipts = len(payload.get("basket_sample", []))
     n_items    = len(payload.get("top_items", []))
@@ -171,6 +181,10 @@ def stream_analysis(
             messages=[{"role": "user", "content": user_msg}],
         ) as stream:
             for text in stream.text_stream:
+                if _stopped():
+                    yield _emit({"type": "stopped"})
+                    return
+
                 buffer += text
                 total_tokens += len(text)
 

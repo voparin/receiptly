@@ -60,6 +60,10 @@
   </div>
 
   <button class="btn" id="runBtn" onclick="runAnalysis()">Run analysis</button>
+  <button class="btn" id="stopBtn" onclick="stopAnalysis()"
+          style="display:none;background:var(--surface);border:1px solid var(--red);color:var(--red);margin-left:8px">
+    Stop
+  </button>
 </div>
 
 <!-- ── Activity dashboard ── -->
@@ -103,7 +107,7 @@ const COLORS = { pending:'var(--muted)', running:'var(--accent)', done:'var(--gr
 const MAX_CHARS = 4096 * 3.5;
 
 let running = false, sections = [], startTime = null, timerInterval = null;
-let currentSince = "", currentUntil = "";
+let currentSince = "", currentUntil = "", currentRunId = "", currentEs = null;
 
 // ── Preset logic ─────────────────────────────────────────────────────────────
 
@@ -204,6 +208,13 @@ function renderSection(key, title, markdown) {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
+async function stopAnalysis() {
+  if (!running || !currentRunId) return;
+  document.getElementById('stopBtn').disabled = true;
+  document.getElementById('stopBtn').textContent = 'Stopping…';
+  await fetch(`/insights/stop/${currentRunId}`, { method: 'POST' });
+}
+
 async function runAnalysis() {
   if (running) return;
 
@@ -213,6 +224,9 @@ async function runAnalysis() {
   running = true; sections = [];
   document.getElementById('runBtn').disabled = true;
   document.getElementById('runBtn').textContent = 'Running…';
+  document.getElementById('stopBtn').style.display = 'inline-block';
+  document.getElementById('stopBtn').disabled = false;
+  document.getElementById('stopBtn').textContent = 'Stop';
   document.getElementById('error').style.display = 'none';
   document.getElementById('results').innerHTML = '';
   document.getElementById('log').innerHTML = '';
@@ -235,8 +249,11 @@ async function runAnalysis() {
   if (currentSince) params.set('since', currentSince);
   if (currentUntil) params.set('until', currentUntil);
   params.set('sections', selectedKeys.join(','));
+  currentRunId = crypto.randomUUID();
+  params.set('run_id', currentRunId);
 
-  const es = new EventSource('/insights/stream?' + params.toString());
+  currentEs = new EventSource('/insights/stream?' + params.toString());
+  const es = currentEs;
 
   es.onmessage = (event) => {
     const msg = JSON.parse(event.data);
@@ -258,6 +275,11 @@ async function runAnalysis() {
       renderSection(msg.key, s ? s.title : msg.key, msg.markdown);
       const next = sections.find(s => s.state === 'pending');
       if (next) setSection(next.key, 'running');
+    } else if (msg.type === 'stopped') {
+      logLine('Stopped by user.', 'var(--yellow)');
+      sections.filter(s => s.state === 'running' || s.state === 'pending')
+               .forEach(s => setSection(s.key, 'pending'));
+      es.close(); finish();
     } else if (msg.type === 'error') {
       logLine('Error: ' + msg.message, 'var(--red)');
       const el = document.getElementById('error');
@@ -282,8 +304,11 @@ async function runAnalysis() {
   function finish() {
     clearInterval(timerInterval);
     running = false;
+    currentRunId = "";
+    currentEs = null;
     document.getElementById('runBtn').disabled = false;
     document.getElementById('runBtn').textContent = 'Re-run analysis';
+    document.getElementById('stopBtn').style.display = 'none';
   }
 }
 </script>
