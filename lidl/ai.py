@@ -7,7 +7,7 @@ from typing import Iterator
 
 _WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
-_SECTIONS = [
+SECTIONS = [
     ("habits",           "Shopping habits"),
     ("basket_profiles",  "Basket profiles"),
     ("substitutions",    "Product substitutions"),
@@ -16,27 +16,21 @@ _SECTIONS = [
     ("unusual_receipts", "Unusual receipts"),
 ]
 
-_SYSTEM = """You are a personal shopping analyst. You will receive structured data from a
+def _system_prompt(selected_keys: list[str]) -> str:
+    section_template = "\n".join(
+        f"###SECTION:{key}###\n<markdown analysis here>"
+        for key, _ in SECTIONS if key in selected_keys
+    )
+    return f"""You are a personal shopping analyst. You will receive structured data from a
 Hungarian Lidl Plus loyalty app covering several years of grocery receipts.
 
-Analyse the data and produce exactly six sections in this exact format:
+Analyse the data and produce exactly the requested sections in this exact format:
 
-###SECTION:habits###
-<markdown analysis here>
-###SECTION:basket_profiles###
-<markdown analysis here>
-###SECTION:substitutions###
-<markdown analysis here>
-###SECTION:price_anomalies###
-<markdown analysis here>
-###SECTION:inflation###
-<markdown analysis here>
-###SECTION:unusual_receipts###
-<markdown analysis here>
+{section_template}
 ###END###
 
 Rules:
-- Output the sections in the order shown above, no extra text before or after.
+- Output only the requested sections, in the order shown, no extra text before or after.
 - Each section: use **bold**, bullet lists, and tables where helpful.
 - Write in English. Reference actual item names, dates, and numbers from the data.
 - Do not invent data. If insufficient data for a section, say so briefly."""
@@ -50,24 +44,31 @@ def _client():
     )
 
 
-def _build_payload(db_path=None) -> dict:
+def _build_payload(since: str | None = None, until: str | None = None,
+                   db_path: str | None = None) -> dict:
     from lidl import db
 
-    monthly    = db.monthly_spend(db_path)
-    weekday    = db.spend_by_weekday(db_path)
-    yoy        = db.yoy_spend(db_path)
-    top_items  = db.list_items(sort="times", direction="desc", path=db_path)[:30]
-    basket     = db.receipt_item_summary(limit=200, path=db_path)
-    habits     = db.item_weekday_counts(top_n=30, path=db_path)
-    prices     = db.item_price_stats(top_n=20, path=db_path)
-    anomalies  = db.price_anomalies(threshold=1.5, path=db_path)
-    summary    = db.stats(db_path)
+    summary   = db.stats_for_range(since, until, db_path)
+    monthly   = db.monthly_spend_range(since, until, db_path)
+    weekday   = db.weekday_spend_range(since, until, db_path)
+    top_items = db.top_items_range(since, until, top_n=30, path=db_path)
+    basket    = db.receipt_summary_range(since, until, limit=200, path=db_path)
+    habits    = db.item_weekday_counts(top_n=30, path=db_path)  # needs full history for pattern
+    prices    = db.item_price_stats(top_n=20, path=db_path)
+    anomalies = db.price_anomalies_range(since, until, path=db_path)
+    yoy       = db.yoy_spend(db_path)
+
+    date_label = ""
+    if since or until:
+        date_label = f"{since or 'start'} to {until or 'now'}"
+    else:
+        date_label = f"{summary['earliest'][:10] if summary['earliest'] else '?'} to {summary['latest'][:10] if summary['latest'] else '?'}"
 
     return {
         "summary": {
             "total_receipts": summary["total_receipts"],
             "total_spend_huf": summary["total_spend"],
-            "date_range": f"{summary['earliest'][:10]} to {summary['latest'][:10]}",
+            "date_range": date_label,
         },
         "monthly_spend": [
             {"month": r["month"], "spend": r["spend"],
@@ -92,7 +93,12 @@ def _build_payload(db_path=None) -> dict:
     }
 
 
-def stream_analysis(db_path=None) -> Iterator[str]:
+def stream_analysis(
+    since: str | None = None,
+    until: str | None = None,
+    selected_sections: list[str] | None = None,
+    db_path: str | None = None,
+) -> Iterator[str]:
     """
     Stream SSE events. Each event is a JSON string:
       {"type": "status",        "message": "..."}
@@ -105,10 +111,22 @@ def stream_analysis(db_path=None) -> Iterator[str]:
     def _emit(obj: dict) -> str:
         return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
-    yield _emit({"type": "status", "message": "Querying database…"})
+    active = [
+        (k, t) for k, t in SECTIONS
+        if selected_sections is None or k in selected_sections
+    ]
+    if not active:
+        yield _emit({"type": "error", "message": "No sections selected."})
+        return
+
+    date_label = ""
+    if since or until:
+        date_label = f" ({since or 'start'} → {until or 'now'})"
+
+    yield _emit({"type": "status", "message": f"Querying database{date_label}…"})
 
     try:
-        payload = _build_payload(db_path)
+        payload = _build_payload(since, until, db_path)
     except Exception as e:
         yield _emit({"type": "error", "message": f"Data preparation failed: {e}"})
         return
@@ -120,9 +138,13 @@ def stream_analysis(db_path=None) -> Iterator[str]:
                  "message": f"Prepared {n_receipts} receipts, {n_items} items, {n_months} months of data"})
 
     model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-latest")
+    selected_keys = [k for k, _ in active]
+    system = _system_prompt(selected_keys)
+
+    section_names = ", ".join(t for _, t in active)
     user_msg = (
-        "Here is my complete Lidl grocery shopping data. "
-        "Please analyse it for all six dimensions.\n\n"
+        f"Here is my Lidl grocery shopping data{date_label}. "
+        f"Please analyse: {section_names}.\n\n"
         f"```json\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n```"
     )
 
@@ -130,11 +152,10 @@ def stream_analysis(db_path=None) -> Iterator[str]:
     yield _emit({"type": "status",
                  "message": f"Sending {input_chars:,} characters to {model}…"})
 
-    # Signal which sections are coming
-    for key, title in _SECTIONS:
+    for key, title in active:
         yield _emit({"type": "section_start", "key": key, "title": title})
 
-    yield _emit({"type": "status", "message": f"Claude is thinking…"})
+    yield _emit({"type": "status", "message": "Claude is thinking…"})
 
     try:
         client = _client()
@@ -146,18 +167,16 @@ def stream_analysis(db_path=None) -> Iterator[str]:
         with client.messages.stream(
             model=model,
             max_tokens=4096,
-            system=_SYSTEM,
+            system=system,
             messages=[{"role": "user", "content": user_msg}],
         ) as stream:
             for text in stream.text_stream:
                 buffer += text
                 total_tokens += len(text)
 
-                # Emit a token count every ~200 chars
                 if total_tokens % 200 < len(text):
                     yield _emit({"type": "token", "count": total_tokens})
 
-                # Parse section delimiters out of the accumulated buffer
                 while True:
                     if current_key is None:
                         start = buffer.find("###SECTION:")
@@ -166,15 +185,13 @@ def stream_analysis(db_path=None) -> Iterator[str]:
                         end = buffer.find("###", start + 11)
                         if end == -1:
                             break
-                        key_raw = buffer[start + 11:end]
-                        current_key = key_raw.strip()
+                        current_key = buffer[start + 11:end].strip()
                         current_buf = ""
                         buffer = buffer[end + 3:]
                         if buffer.startswith("\n"):
                             buffer = buffer[1:]
-                        title = next((t for k, t in _SECTIONS if k == current_key), current_key)
-                        yield _emit({"type": "status",
-                                     "message": f"Writing: {title}…"})
+                        title = next((t for k, t in active if k == current_key), current_key)
+                        yield _emit({"type": "status", "message": f"Writing: {title}…"})
                     else:
                         next_delim = buffer.find("###")
                         if next_delim == -1:
@@ -196,7 +213,6 @@ def stream_analysis(db_path=None) -> Iterator[str]:
                                 buffer = buffer[9:]
                                 break
 
-            # Flush remaining
             if current_key and current_buf.strip():
                 yield _emit({
                     "type": "section_done",
@@ -205,7 +221,8 @@ def stream_analysis(db_path=None) -> Iterator[str]:
                 })
 
         yield _emit({"type": "token", "count": total_tokens})
-        yield _emit({"type": "status", "message": f"Done — {total_tokens:,} characters generated."})
+        yield _emit({"type": "status",
+                     "message": f"Done — {total_tokens:,} characters generated."})
         yield _emit({"type": "done"})
 
     except Exception as e:

@@ -270,6 +270,163 @@ def price_anomalies(threshold: float = 1.5, path: str | None = None) -> list[dic
 
 
 
+def receipt_ids_in_range(since: str | None = None, until: str | None = None,
+                         path: str | None = None) -> list[str]:
+    """Return receipt IDs within the given date range (ISO date strings, inclusive)."""
+    clauses, params = [], []
+    if since:
+        clauses.append("date >= ?")
+        params.append(since)
+    if until:
+        clauses.append("date <= ?")
+        params.append(until + "T23:59:59")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _conn(path) as db:
+        rows = db.execute(f"SELECT id FROM receipts {where} ORDER BY date DESC", params).fetchall()
+    return [r["id"] for r in rows]
+
+
+def stats_for_range(since: str | None = None, until: str | None = None,
+                    path: str | None = None) -> dict:
+    clauses, params = [], []
+    if since:
+        clauses.append("date >= ?")
+        params.append(since)
+    if until:
+        clauses.append("date <= ?")
+        params.append(until + "T23:59:59")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _conn(path) as db:
+        total_receipts = db.execute(f"SELECT COUNT(*) FROM receipts {where}", params).fetchone()[0]
+        total_spend = db.execute(f"SELECT COALESCE(SUM(total),0) FROM receipts {where}", params).fetchone()[0]
+        date_range = db.execute(f"SELECT MIN(date), MAX(date) FROM receipts {where}", params).fetchone()
+        top_items = db.execute(
+            f"""SELECT li.name, COUNT(*) AS times, SUM(li.amount) AS total_spent
+                FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+                {where.replace('date', 'r.date')}
+                GROUP BY li.name COLLATE NOCASE ORDER BY times DESC LIMIT 10""",
+            params,
+        ).fetchall()
+    return {
+        "total_receipts": total_receipts,
+        "total_spend": total_spend,
+        "earliest": date_range[0],
+        "latest": date_range[1],
+        "top_items": [dict(r) for r in top_items],
+    }
+
+
+def monthly_spend_range(since: str | None = None, until: str | None = None,
+                        path: str | None = None) -> list[dict]:
+    clauses, params = [], []
+    if since:
+        clauses.append("date >= ?"); params.append(since)
+    if until:
+        clauses.append("date <= ?"); params.append(until + "T23:59:59")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _conn(path) as db:
+        rows = db.execute(
+            f"""SELECT strftime('%Y-%m', date) AS month, COUNT(*) AS receipts,
+                       SUM(total) AS spend, AVG(total) AS avg_basket
+                FROM receipts {where} GROUP BY month ORDER BY month""", params
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def weekday_spend_range(since: str | None = None, until: str | None = None,
+                        path: str | None = None) -> list[dict]:
+    clauses, params = [], []
+    if since:
+        clauses.append("date >= ?"); params.append(since)
+    if until:
+        clauses.append("date <= ?"); params.append(until + "T23:59:59")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _conn(path) as db:
+        rows = db.execute(
+            f"""SELECT CAST(strftime('%w', date) AS INTEGER) AS weekday,
+                       COUNT(*) AS receipts, SUM(total) AS spend, AVG(total) AS avg_basket
+                FROM receipts {where} GROUP BY weekday ORDER BY weekday""", params
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def top_items_range(since: str | None = None, until: str | None = None,
+                    top_n: int = 30, path: str | None = None) -> list[dict]:
+    clauses, params = [], []
+    if since:
+        clauses.append("r.date >= ?"); params.append(since)
+    if until:
+        clauses.append("r.date <= ?"); params.append(until + "T23:59:59")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _conn(path) as db:
+        rows = db.execute(
+            f"""SELECT li.name, COUNT(*) AS times, SUM(li.amount) AS total_spent,
+                       AVG(li.unit_price) AS avg_price
+                FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+                {where} GROUP BY li.name COLLATE NOCASE
+                ORDER BY times DESC LIMIT ?""",
+            params + [top_n],
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def receipt_summary_range(since: str | None = None, until: str | None = None,
+                           limit: int = 200, path: str | None = None) -> list[dict]:
+    clauses, params = [], []
+    if since:
+        clauses.append("date >= ?"); params.append(since)
+    if until:
+        clauses.append("date <= ?"); params.append(until + "T23:59:59")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _conn(path) as db:
+        receipts = db.execute(
+            f"SELECT id, date, total FROM receipts {where} ORDER BY date DESC LIMIT ?",
+            params + [limit],
+        ).fetchall()
+        result = []
+        for r in receipts:
+            items = db.execute(
+                "SELECT name FROM line_items WHERE receipt_id = ? ORDER BY amount DESC LIMIT 3",
+                (r["id"],),
+            ).fetchall()
+            result.append({"id": r["id"], "date": r["date"][:10],
+                           "total": r["total"], "top_items": [i["name"] for i in items]})
+    return result
+
+
+def price_anomalies_range(since: str | None = None, until: str | None = None,
+                           threshold: float = 1.5, path: str | None = None) -> list[dict]:
+    clauses, params = [], []
+    if since:
+        clauses.append("r.date >= ?"); params.append(since)
+    if until:
+        clauses.append("r.date <= ?"); params.append(until + "T23:59:59")
+    range_where = f"AND {' AND '.join(clauses)}" if clauses else ""
+    with _conn(path) as db:
+        avgs = db.execute(
+            "SELECT name, AVG(unit_price) AS avg, COUNT(*) AS cnt "
+            "FROM line_items GROUP BY name COLLATE NOCASE HAVING cnt >= 3"
+        ).fetchall()
+        result = []
+        for a in avgs:
+            rows = db.execute(
+                f"""SELECT li.unit_price, r.date, r.id AS receipt_id, r.store_name
+                    FROM line_items li JOIN receipts r ON r.id = li.receipt_id
+                    WHERE li.name = ? COLLATE NOCASE AND li.unit_price >= ? {range_where}
+                    ORDER BY r.date DESC LIMIT 5""",
+                [a["name"], a["avg"] * threshold] + params,
+            ).fetchall()
+            for r in rows:
+                result.append({
+                    "name": a["name"], "date": r["date"][:10],
+                    "receipt_id": r["receipt_id"], "store": r["store_name"],
+                    "price": r["unit_price"], "avg": round(a["avg"], 1),
+                    "pct_above": round((r["unit_price"] / a["avg"] - 1) * 100),
+                })
+        result.sort(key=lambda x: x["pct_above"], reverse=True)
+    return result[:30]
+
+
 def monthly_spend(path: str | None = None) -> list[dict]:
     """Spend and receipt count per calendar month, oldest first."""
     with _conn(path) as db:

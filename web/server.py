@@ -153,25 +153,36 @@ async def stats_yoy():
 
 @app.get("/insights", response_class=HTMLResponse)
 async def insights():
-    return _render("insights.html", path="/insights")
+    from lidl.ai import SECTIONS
+    from lidl import db
+    s = db.stats()
+    return _render("insights.html", path="/insights",
+                   all_sections=SECTIONS,
+                   db_earliest=s["earliest"][:10] if s["earliest"] else "",
+                   db_latest=s["latest"][:10] if s["latest"] else "")
 
 
 @app.get("/insights/stream")
-async def insights_stream():
+async def insights_stream(
+    since: str = "",
+    until: str = "",
+    sections: str = "",
+):
     from lidl.ai import stream_analysis
-    import asyncio
+    selected = [s.strip() for s in sections.split(",") if s.strip()] or None
 
     def _generate():
-        for chunk in stream_analysis():
+        for chunk in stream_analysis(
+            since=since or None,
+            until=until or None,
+            selected_sections=selected,
+        ):
             yield chunk
 
     return StreamingResponse(
         _generate(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
