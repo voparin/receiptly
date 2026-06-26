@@ -3,18 +3,43 @@ AI-powered analysis of purchase data using Claude.
 """
 import json
 import os
+from typing import Iterator
 
 _WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
+_SECTIONS = [
+    ("habits",           "Shopping habits"),
+    ("basket_profiles",  "Basket profiles"),
+    ("substitutions",    "Product substitutions"),
+    ("price_anomalies",  "Price anomalies"),
+    ("inflation",        "Price inflation"),
+    ("unusual_receipts", "Unusual receipts"),
+]
+
 _SYSTEM = """You are a personal shopping analyst. You will receive structured data from a
 Hungarian Lidl Plus loyalty app covering several years of grocery receipts.
-Analyse the data and return a JSON object with exactly these six keys:
-  habits, basket_profiles, substitutions, price_anomalies, inflation, unusual_receipts
 
-Each value must be a markdown string (use **bold**, bullet lists, tables where helpful).
-Write in English. Be specific — reference actual item names, dates, and numbers from the data.
-Do not invent data. If there is insufficient data for a section, say so briefly.
-Return ONLY the JSON object, no prose before or after it."""
+Analyse the data and produce exactly six sections in this exact format:
+
+###SECTION:habits###
+<markdown analysis here>
+###SECTION:basket_profiles###
+<markdown analysis here>
+###SECTION:substitutions###
+<markdown analysis here>
+###SECTION:price_anomalies###
+<markdown analysis here>
+###SECTION:inflation###
+<markdown analysis here>
+###SECTION:unusual_receipts###
+<markdown analysis here>
+###END###
+
+Rules:
+- Output the sections in the order shown above, no extra text before or after.
+- Each section: use **bold**, bullet lists, and tables where helpful.
+- Write in English. Reference actual item names, dates, and numbers from the data.
+- Do not invent data. If insufficient data for a section, say so briefly."""
 
 
 def _client():
@@ -28,15 +53,15 @@ def _client():
 def _build_payload(db_path=None) -> dict:
     from lidl import db
 
-    monthly = db.monthly_spend(db_path)
-    weekday = db.spend_by_weekday(db_path)
-    yoy = db.yoy_spend(db_path)
-    top_items = db.list_items(sort="times", direction="desc", path=db_path)[:30]
-    basket_sample = db.receipt_item_summary(limit=200, path=db_path)
-    habit_data = db.item_weekday_counts(top_n=30, path=db_path)
-    price_stats = db.item_price_stats(top_n=20, path=db_path)
-    anomalies = db.price_anomalies(threshold=1.5, path=db_path)
-    summary = db.stats(db_path)
+    monthly    = db.monthly_spend(db_path)
+    weekday    = db.spend_by_weekday(db_path)
+    yoy        = db.yoy_spend(db_path)
+    top_items  = db.list_items(sort="times", direction="desc", path=db_path)[:30]
+    basket     = db.receipt_item_summary(limit=200, path=db_path)
+    habits     = db.item_weekday_counts(top_n=30, path=db_path)
+    prices     = db.item_price_stats(top_n=20, path=db_path)
+    anomalies  = db.price_anomalies(threshold=1.5, path=db_path)
+    summary    = db.stats(db_path)
 
     return {
         "summary": {
@@ -45,8 +70,8 @@ def _build_payload(db_path=None) -> dict:
             "date_range": f"{summary['earliest'][:10]} to {summary['latest'][:10]}",
         },
         "monthly_spend": [
-            {"month": r["month"], "spend": r["spend"], "receipts": r["receipts"],
-             "avg_basket": round(r["avg_basket"])}
+            {"month": r["month"], "spend": r["spend"],
+             "receipts": r["receipts"], "avg_basket": round(r["avg_basket"])}
             for r in monthly
         ],
         "weekday_spend": [
@@ -57,53 +82,110 @@ def _build_payload(db_path=None) -> dict:
         "year_over_year": yoy,
         "top_items": [
             {"name": r["name"], "times": r["times"],
-             "total_spent": round(r["total_spent"]),
-             "avg_price": round(r["avg_price"])}
+             "total_spent": round(r["total_spent"]), "avg_price": round(r["avg_price"])}
             for r in top_items
         ],
-        "basket_sample": basket_sample[:100],
-        "item_weekday_habits": habit_data,
-        "price_inflation": [
-            {k: v for k, v in r.items()}
-            for r in price_stats
-        ],
+        "basket_sample": basket[:100],
+        "item_weekday_habits": habits,
+        "price_inflation": prices,
         "price_anomalies": anomalies,
     }
 
 
-def run_analysis(db_path=None) -> dict:
+def stream_analysis(db_path=None) -> Iterator[str]:
     """
-    Run all 6 AI analyses in one Claude call.
-    Returns dict with keys: habits, basket_profiles, substitutions,
-    price_anomalies, inflation, unusual_receipts.
+    Stream SSE events. Each event is a JSON string:
+      {"type": "section_start", "key": "habits", "title": "Shopping habits"}
+      {"type": "section_done",  "key": "habits", "markdown": "..."}
+      {"type": "error",         "message": "..."}
+      {"type": "done"}
     """
-    payload = _build_payload(db_path)
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-latest")
+    def _emit(obj: dict) -> str:
+        return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
+    try:
+        payload = _build_payload(db_path)
+    except Exception as e:
+        yield _emit({"type": "error", "message": f"Data preparation failed: {e}"})
+        return
+
+    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-latest")
     user_msg = (
         "Here is my complete Lidl grocery shopping data. "
         "Please analyse it for all six dimensions.\n\n"
         f"```json\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n```"
     )
 
-    client = _client()
-    response = client.messages.create(
-        model=model,
-        max_tokens=4096,
-        system=_SYSTEM,
-        messages=[{"role": "user", "content": user_msg}],
-    )
+    # Signal which sections are coming
+    for key, title in _SECTIONS:
+        yield _emit({"type": "section_start", "key": key, "title": title})
 
-    raw = response.content[0].text.strip()
-    # strip markdown code fences if present
-    if raw.startswith("```"):
-        raw = raw.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+    try:
+        client = _client()
+        buffer = ""
+        current_key = None
+        current_buf = ""
 
-    result = json.loads(raw)
+        with client.messages.stream(
+            model=model,
+            max_tokens=4096,
+            system=_SYSTEM,
+            messages=[{"role": "user", "content": user_msg}],
+        ) as stream:
+            for text in stream.text_stream:
+                buffer += text
 
-    expected = {"habits", "basket_profiles", "substitutions",
-                "price_anomalies", "inflation", "unusual_receipts"}
-    for key in expected:
-        result.setdefault(key, "_No data available._")
+                # Parse section delimiters out of the accumulated buffer
+                while True:
+                    if current_key is None:
+                        # Look for ###SECTION:<key>###
+                        start = buffer.find("###SECTION:")
+                        if start == -1:
+                            break
+                        end = buffer.find("###", start + 11)
+                        if end == -1:
+                            break
+                        key_raw = buffer[start + 11:end]
+                        current_key = key_raw.strip()
+                        current_buf = ""
+                        buffer = buffer[end + 3:]
+                        # skip leading newline
+                        if buffer.startswith("\n"):
+                            buffer = buffer[1:]
+                    else:
+                        # Accumulate until next ###SECTION: or ###END###
+                        next_delim = buffer.find("###")
+                        if next_delim == -1:
+                            # Nothing complete yet — keep all but last 10 chars
+                            # (avoid splitting a delimiter across chunks)
+                            safe = max(0, len(buffer) - 15)
+                            current_buf += buffer[:safe]
+                            buffer = buffer[safe:]
+                            break
+                        else:
+                            current_buf += buffer[:next_delim]
+                            buffer = buffer[next_delim:]
+                            yield _emit({
+                                "type": "section_done",
+                                "key": current_key,
+                                "markdown": current_buf.strip(),
+                            })
+                            current_key = None
+                            current_buf = ""
+                            # If this is ###END###, consume it
+                            if buffer.startswith("###END###"):
+                                buffer = buffer[9:]
+                                break
 
-    return result
+            # Flush any remaining section
+            if current_key and current_buf.strip():
+                yield _emit({
+                    "type": "section_done",
+                    "key": current_key,
+                    "markdown": current_buf.strip(),
+                })
+
+        yield _emit({"type": "done"})
+
+    except Exception as e:
+        yield _emit({"type": "error", "message": str(e)})

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader
 
@@ -156,14 +156,23 @@ async def insights():
     return _render("insights.html", path="/insights")
 
 
-@app.post("/insights/run", response_class=JSONResponse)
-async def insights_run():
-    try:
-        from lidl.ai import run_analysis
-        result = run_analysis()
-        return JSONResponse({"ok": True, "data": result})
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+@app.get("/insights/stream")
+async def insights_stream():
+    from lidl.ai import stream_analysis
+    import asyncio
+
+    def _generate():
+        for chunk in stream_analysis():
+            yield chunk
+
+    return StreamingResponse(
+        _generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # ── Sync ──────────────────────────────────────────────────────────────────────

@@ -5,103 +5,178 @@
 <h1>AI Insights</h1>
 <p style="color:var(--muted);margin-bottom:24px;font-size:13px">
   Claude analyses your full purchase history across six dimensions.
-  Analysis takes ~15–30 seconds.
+  Each section appears as soon as it is ready.
 </p>
 
 <button class="btn" id="runBtn" onclick="runAnalysis()">Run analysis</button>
 
-<div id="spinner" style="display:none;margin-top:24px;color:var(--muted);font-size:13px">
-  <span id="spinnerDot">⟳</span> Analysing your shopping data…
+<div id="error" style="display:none;margin-top:20px;background:var(--surface);border:1px solid var(--red);border-radius:var(--radius);padding:10px 16px;color:var(--red);font-size:13px"></div>
+
+<!-- Progress tracker -->
+<div id="progress" style="display:none;margin-top:28px">
+  <div style="color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px">Progress</div>
+  <div id="progressList" style="display:flex;flex-direction:column;gap:6px"></div>
 </div>
 
-<div id="error" style="display:none;margin-top:20px" class="flash" style="border-color:var(--red);color:var(--red)"></div>
+<!-- Results -->
+<div id="results" style="margin-top:32px"></div>
 
-<div id="results" style="display:none;margin-top:32px">
-  {% set sections = [
-    ("habits",          "🗓 Shopping habits"),
-    ("basket_profiles", "🛒 Basket profiles"),
-    ("substitutions",   "🔄 Product substitutions"),
-    ("price_anomalies", "⚠️ Price anomalies"),
-    ("inflation",       "📈 Price inflation"),
-    ("unusual_receipts","🔍 Unusual receipts"),
-  ] %}
-  {% for key, title in sections %}
-  <div class="section" id="section-{{ key }}" style="display:none">
-    <div class="section-title">{{ title }}</div>
-    <div class="insight-body" id="body-{{ key }}"
-         style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;line-height:1.7">
-    </div>
-  </div>
-  {% endfor %}
-</div>
 {% endblock %}
 
 {% block scripts %}
 <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
 <script>
-const SECTIONS = ["habits","basket_profiles","substitutions","price_anomalies","inflation","unusual_receipts"];
+const ICONS = { pending: '○', running: '◌', done: '●', error: '✕' };
+const COLORS = { pending: 'var(--muted)', running: 'var(--accent)', done: 'var(--green)', error: 'var(--red)' };
 
-let spinning = false;
-function spinTick() {
-  const frames = ['⟳','↻','↺','⟲'];
-  let i = 0;
-  return setInterval(() => {
-    document.getElementById('spinnerDot').textContent = frames[i++ % frames.length];
-  }, 200);
+let running = false;
+let sections = [];   // [{key, title, state}]
+
+function progressItem(key) {
+  return document.getElementById('pi-' + key);
+}
+
+function setState(key, state) {
+  const item = progressItem(key);
+  if (!item) return;
+  const s = sections.find(s => s.key === key);
+  if (s) s.state = state;
+  item.querySelector('.pi-icon').textContent = ICONS[state];
+  item.querySelector('.pi-icon').style.color = COLORS[state];
+  item.querySelector('.pi-label').style.color = state === 'pending' ? 'var(--muted)' : 'var(--text)';
+}
+
+function buildProgressList(sectionList) {
+  sections = sectionList.map(s => ({ ...s, state: 'pending' }));
+  const list = document.getElementById('progressList');
+  list.innerHTML = '';
+  sections.forEach(s => {
+    const el = document.createElement('div');
+    el.id = 'pi-' + s.key;
+    el.style.cssText = 'display:flex;align-items:center;gap:10px;font-size:13px';
+    el.innerHTML = `
+      <span class="pi-icon" style="color:${COLORS.pending};font-size:16px;width:16px;text-align:center">${ICONS.pending}</span>
+      <span class="pi-label" style="color:var(--muted)">${s.title}</span>
+    `;
+    list.appendChild(el);
+  });
+  document.getElementById('progress').style.display = 'block';
+}
+
+function renderSection(key, title, markdown) {
+  const results = document.getElementById('results');
+  const div = document.createElement('div');
+  div.className = 'section';
+  div.id = 'result-' + key;
+  div.innerHTML = `
+    <div class="section-title">${title}</div>
+    <div class="insight-body">${marked.parse(markdown)}</div>
+  `;
+  results.appendChild(div);
+  div.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 async function runAnalysis() {
-  if (spinning) return;
-  spinning = true;
+  if (running) return;
+  running = true;
 
-  const btn = document.getElementById('runBtn');
-  btn.disabled = true;
-  btn.textContent = 'Running…';
-  document.getElementById('spinner').style.display = 'block';
+  document.getElementById('runBtn').disabled = true;
+  document.getElementById('runBtn').textContent = 'Running…';
   document.getElementById('error').style.display = 'none';
-  document.getElementById('results').style.display = 'none';
-  SECTIONS.forEach(k => document.getElementById('section-' + k).style.display = 'none');
+  document.getElementById('results').innerHTML = '';
+  document.getElementById('progressList').innerHTML = '';
+  document.getElementById('progress').style.display = 'none';
 
-  const ticker = spinTick();
+  const es = new EventSource('/insights/stream');
 
-  try {
-    const resp = await fetch('/insights/run', { method: 'POST' });
-    const json = await resp.json();
+  es.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
 
-    if (!json.ok) throw new Error(json.error || 'Unknown error');
+    if (msg.type === 'section_start') {
+      // First section_start — build the progress list
+      if (!sections.length) {
+        // Collect all starts: we'll get them all before any done
+      }
+      // Add to list immediately as they arrive
+      sections.push({ key: msg.key, title: msg.title, state: 'pending' });
+      const list = document.getElementById('progressList');
+      document.getElementById('progress').style.display = 'block';
+      const el = document.createElement('div');
+      el.id = 'pi-' + msg.key;
+      el.style.cssText = 'display:flex;align-items:center;gap:10px;font-size:13px';
+      el.innerHTML = `
+        <span class="pi-icon" style="color:${COLORS.pending};font-size:16px;width:16px;text-align:center">${ICONS.pending}</span>
+        <span class="pi-label" style="color:var(--muted)">${msg.title}</span>
+      `;
+      list.appendChild(el);
 
-    document.getElementById('results').style.display = 'block';
-    SECTIONS.forEach(k => {
-      const text = json.data[k] || '_No data._';
-      document.getElementById('body-' + k).innerHTML = marked.parse(text);
-      document.getElementById('section-' + k).style.display = 'block';
-    });
-  } catch (e) {
+      // Mark first section as running
+      if (sections.length === 1) setState(msg.key, 'running');
+    }
+
+    else if (msg.type === 'section_done') {
+      setState(msg.key, 'done');
+      // Find title
+      const s = sections.find(s => s.key === msg.key);
+      renderSection(msg.key, s ? s.title : msg.key, msg.markdown);
+      // Mark next pending section as running
+      const next = sections.find(s => s.state === 'pending');
+      if (next) setState(next.key, 'running');
+    }
+
+    else if (msg.type === 'error') {
+      const el = document.getElementById('error');
+      el.textContent = 'Error: ' + msg.message;
+      el.style.display = 'block';
+      sections.filter(s => s.state === 'running' || s.state === 'pending')
+               .forEach(s => setState(s.key, 'error'));
+      es.close();
+      finish();
+    }
+
+    else if (msg.type === 'done') {
+      es.close();
+      finish();
+    }
+  };
+
+  es.onerror = () => {
     const el = document.getElementById('error');
-    el.textContent = 'Error: ' + e.message;
-    el.style.display = 'block';
-  } finally {
-    clearInterval(ticker);
-    spinning = false;
-    btn.disabled = false;
-    btn.textContent = 'Re-run analysis';
-    document.getElementById('spinner').style.display = 'none';
+    if (el.style.display === 'none') {
+      el.textContent = 'Connection lost. Check that the server is running.';
+      el.style.display = 'block';
+    }
+    es.close();
+    finish();
+  };
+
+  function finish() {
+    running = false;
+    document.getElementById('runBtn').disabled = false;
+    document.getElementById('runBtn').textContent = 'Re-run analysis';
   }
 }
 </script>
 
 <style>
-.insight-body h1, .insight-body h2, .insight-body h3 {
-  color: var(--text); font-size: 15px; margin: 16px 0 8px;
+.insight-body {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  line-height: 1.7;
+  margin-bottom: 4px;
 }
-.insight-body ul, .insight-body ol { padding-left: 20px; margin: 8px 0; }
-.insight-body li { margin: 4px 0; }
-.insight-body table { border-collapse: collapse; width: 100%; margin: 12px 0; }
-.insight-body th { background: var(--surface2); color: var(--muted); font-size: 11px;
-  text-transform: uppercase; padding: 8px 10px; text-align: left; }
-.insight-body td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.insight-body strong { color: var(--text); }
-.insight-body code { background: var(--surface2); border-radius: 3px; padding: 1px 5px;
-  font-size: 12px; }
+.insight-body h1,.insight-body h2,.insight-body h3 {
+  color:var(--text);font-size:15px;margin:16px 0 8px;
+}
+.insight-body ul,.insight-body ol { padding-left:20px;margin:8px 0; }
+.insight-body li { margin:4px 0; }
+.insight-body table { border-collapse:collapse;width:100%;margin:12px 0; }
+.insight-body th { background:var(--surface2);color:var(--muted);font-size:11px;
+  text-transform:uppercase;padding:8px 10px;text-align:left; }
+.insight-body td { padding:8px 10px;border-bottom:1px solid var(--border); }
+.insight-body strong { color:var(--text); }
+.insight-body code { background:var(--surface2);border-radius:3px;padding:1px 5px;font-size:12px; }
 </style>
 {% endblock %}
