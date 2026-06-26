@@ -95,19 +95,29 @@ def _build_payload(db_path=None) -> dict:
 def stream_analysis(db_path=None) -> Iterator[str]:
     """
     Stream SSE events. Each event is a JSON string:
+      {"type": "status",        "message": "..."}
       {"type": "section_start", "key": "habits", "title": "Shopping habits"}
       {"type": "section_done",  "key": "habits", "markdown": "..."}
+      {"type": "token",         "count": 42}
       {"type": "error",         "message": "..."}
       {"type": "done"}
     """
     def _emit(obj: dict) -> str:
         return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
+    yield _emit({"type": "status", "message": "Querying database…"})
+
     try:
         payload = _build_payload(db_path)
     except Exception as e:
         yield _emit({"type": "error", "message": f"Data preparation failed: {e}"})
         return
+
+    n_receipts = len(payload.get("basket_sample", []))
+    n_items    = len(payload.get("top_items", []))
+    n_months   = len(payload.get("monthly_spend", []))
+    yield _emit({"type": "status",
+                 "message": f"Prepared {n_receipts} receipts, {n_items} items, {n_months} months of data"})
 
     model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-latest")
     user_msg = (
@@ -116,15 +126,22 @@ def stream_analysis(db_path=None) -> Iterator[str]:
         f"```json\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n```"
     )
 
+    input_chars = len(user_msg)
+    yield _emit({"type": "status",
+                 "message": f"Sending {input_chars:,} characters to {model}…"})
+
     # Signal which sections are coming
     for key, title in _SECTIONS:
         yield _emit({"type": "section_start", "key": key, "title": title})
+
+    yield _emit({"type": "status", "message": f"Claude is thinking…"})
 
     try:
         client = _client()
         buffer = ""
         current_key = None
         current_buf = ""
+        total_tokens = 0
 
         with client.messages.stream(
             model=model,
@@ -134,11 +151,15 @@ def stream_analysis(db_path=None) -> Iterator[str]:
         ) as stream:
             for text in stream.text_stream:
                 buffer += text
+                total_tokens += len(text)
+
+                # Emit a token count every ~200 chars
+                if total_tokens % 200 < len(text):
+                    yield _emit({"type": "token", "count": total_tokens})
 
                 # Parse section delimiters out of the accumulated buffer
                 while True:
                     if current_key is None:
-                        # Look for ###SECTION:<key>###
                         start = buffer.find("###SECTION:")
                         if start == -1:
                             break
@@ -149,15 +170,14 @@ def stream_analysis(db_path=None) -> Iterator[str]:
                         current_key = key_raw.strip()
                         current_buf = ""
                         buffer = buffer[end + 3:]
-                        # skip leading newline
                         if buffer.startswith("\n"):
                             buffer = buffer[1:]
+                        title = next((t for k, t in _SECTIONS if k == current_key), current_key)
+                        yield _emit({"type": "status",
+                                     "message": f"Writing: {title}…"})
                     else:
-                        # Accumulate until next ###SECTION: or ###END###
                         next_delim = buffer.find("###")
                         if next_delim == -1:
-                            # Nothing complete yet — keep all but last 10 chars
-                            # (avoid splitting a delimiter across chunks)
                             safe = max(0, len(buffer) - 15)
                             current_buf += buffer[:safe]
                             buffer = buffer[safe:]
@@ -172,12 +192,11 @@ def stream_analysis(db_path=None) -> Iterator[str]:
                             })
                             current_key = None
                             current_buf = ""
-                            # If this is ###END###, consume it
                             if buffer.startswith("###END###"):
                                 buffer = buffer[9:]
                                 break
 
-            # Flush any remaining section
+            # Flush remaining
             if current_key and current_buf.strip():
                 yield _emit({
                     "type": "section_done",
@@ -185,6 +204,8 @@ def stream_analysis(db_path=None) -> Iterator[str]:
                     "markdown": current_buf.strip(),
                 })
 
+        yield _emit({"type": "token", "count": total_tokens})
+        yield _emit({"type": "status", "message": f"Done — {total_tokens:,} characters generated."})
         yield _emit({"type": "done"})
 
     except Exception as e:
