@@ -141,3 +141,98 @@ class TestGetTicket:
         )
         with pytest.raises(httpx.HTTPStatusError):
             client.get_ticket("bad-id")
+
+
+# ── Incremental sync ──────────────────────────────────────────────────────────
+
+class TestSyncAll:
+    """Tests for sync_all() — skips already-cached receipts by default."""
+
+    @pytest.fixture
+    def tmp_db(self, tmp_path, monkeypatch):
+        from lidl import db as lidl_db
+        path = str(tmp_path / "sync_test.db")
+        lidl_db.init(path)
+        monkeypatch.setenv("LIDL_DB_PATH", path)
+        return path
+
+    @respx.mock
+    def test_skips_already_cached_receipts(self, tmp_db):
+        from lidl import db as lidl_db, client as c
+        lidl_db.upsert_receipt(
+            {"id": "t-001", "date": "2024-05-10T09:00:00", "store_name": "LIDL",
+             "store_address": "", "total": 1500.0, "currency": "HUF"},
+            [{"name": "Banana", "quantity": 1.0, "unit_price": 599.0,
+              "amount": 599.0, "tax_group": "C", "discount": 0}],
+            tmp_db,
+        )
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
+        )
+        # t-001 must NOT be fetched — if called it returns 500
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/t-001").mock(
+            return_value=httpx.Response(500)
+        )
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/t-002").mock(
+            return_value=httpx.Response(200, json={
+                "id": "t-002", "date": "2024-04-01T11:00:00",
+                "store": {"name": "LIDL", "address": ""},
+                "totalAmount": 800.0, "currency": "HUF", "itemsLine": [],
+            })
+        )
+        new_count, total, skipped = c.sync_all(path=tmp_db)
+        assert skipped == 1
+        assert new_count == 1
+        assert total == 2
+
+    @respx.mock
+    def test_force_refetches_cached_receipts(self, tmp_db):
+        from lidl import db as lidl_db, client as c
+        lidl_db.upsert_receipt(
+            {"id": "t-001", "date": "2024-05-10T09:00:00", "store_name": "LIDL",
+             "store_address": "", "total": 1500.0, "currency": "HUF"},
+            [], tmp_db,
+        )
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
+        )
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/t-001").mock(
+            return_value=httpx.Response(200, json=TICKET_DETAIL_001)
+        )
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/t-002").mock(
+            return_value=httpx.Response(200, json={
+                "id": "t-002", "date": "2024-04-01T11:00:00",
+                "store": {"name": "LIDL", "address": ""},
+                "totalAmount": 800.0, "currency": "HUF", "itemsLine": [],
+            })
+        )
+        new_count, total, skipped = c.sync_all(force=True, path=tmp_db)
+        assert skipped == 0
+        assert new_count == 2
+
+    @respx.mock
+    def test_all_cached_no_detail_calls(self, tmp_db):
+        from lidl import db as lidl_db, client as c
+        for stub in TICKET_LIST_RESPONSE["tickets"]:
+            lidl_db.upsert_receipt(
+                {"id": stub["id"], "date": stub["date"], "store_name": "LIDL",
+                 "store_address": "", "total": stub["totalAmount"], "currency": "HUF"},
+                [], tmp_db,
+            )
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
+        )
+        new_count, total, skipped = c.sync_all(path=tmp_db)
+        assert new_count == 0
+        assert skipped == 2
+
+    @respx.mock
+    def test_sync_all_returns_three_tuple(self, tmp_db):
+        from lidl import client as c
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json={"tickets": [], "totalCount": 0, "size": 100})
+        )
+        result = c.sync_all(path=tmp_db)
+        assert len(result) == 3
+        new_count, total, skipped = result
+        assert new_count == 0 and total == 0 and skipped == 0

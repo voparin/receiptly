@@ -226,17 +226,12 @@ def _run_sync():
     try:
         from lidl import client, db as dbmod
         dbmod.init()
-        stubs = client.list_tickets()
-        total = len(stubs)
-        for i, stub in enumerate(stubs):
-            _sync_status["message"] = f"Fetching {i+1}/{total}…"
-            try:
-                receipt, items = client.get_ticket(stub["id"])
-                dbmod.upsert_receipt(receipt, items)
-            except Exception:
-                pass
-            time.sleep(0.2)
-        _sync_status["message"] = f"Done — {total} receipts synced."
+
+        def progress(current, total, skipped):
+            _sync_status["message"] = f"Fetching {current}/{total}… ({skipped} skipped)"
+
+        new_count, total, skipped = client.sync_all(progress_cb=progress)
+        _sync_status["message"] = f"Done — {new_count} new, {skipped} already cached."
     except Exception as e:
         _sync_status["message"] = f"Error: {e}"
     finally:

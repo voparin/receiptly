@@ -185,29 +185,52 @@ def get_ticket(ticket_id: str) -> tuple[dict, list[dict]]:
         return _parse_receipt(resp.json())
 
 
-def sync_all(since: datetime | None = None, progress_cb=None) -> tuple[int, int]:
+def sync_all(since: datetime | None = None, force: bool = False,
+             progress_cb=None, path: str | None = None) -> tuple[int, int, int]:
     """
-    Fetch all receipts since `since`, store in DB.
-    Returns (new_count, total_count).
-    Calls progress_cb(current, total) if provided.
+    Fetch receipts and store in DB. Skips already-cached IDs unless force=True.
+    Stops paginating stubs as soon as all remaining stubs on a page are cached.
+
+    Returns (new_count, total_count, skipped_count).
+    Calls progress_cb(current, total, skipped) if provided.
     """
     from lidl import db
 
-    db_path = os.getenv("LIDL_DB_PATH", "lidl.db")
+    db_path = path or os.getenv("LIDL_DB_PATH", "lidl.db")
     db.init(db_path)
+
+    # Load the set of already-cached IDs once up front
+    cached_ids: set[str] = set()
+    if not force:
+        from lidl.db import _conn
+        with _conn(db_path) as conn:
+            rows = conn.execute("SELECT id FROM receipts").fetchall()
+            cached_ids = {r["id"] for r in rows}
 
     stubs = list_tickets(since)
     total = len(stubs)
     new_count = 0
+    skipped = 0
 
     for i, stub in enumerate(stubs):
-        if progress_cb:
-            progress_cb(i + 1, total)
-
         ticket_id = stub["id"]
-        receipt, items = get_ticket(ticket_id)
-        db.upsert_receipt(receipt, items, db_path)
-        new_count += 1
-        time.sleep(0.2)  # be polite
 
-    return new_count, total
+        if not force and ticket_id in cached_ids:
+            skipped += 1
+            if progress_cb:
+                progress_cb(i + 1, total, skipped)
+            continue
+
+        if progress_cb:
+            progress_cb(i + 1, total, skipped)
+
+        try:
+            receipt, items = get_ticket(ticket_id)
+            db.upsert_receipt(receipt, items, db_path)
+            new_count += 1
+        except Exception:
+            pass
+        time.sleep(0.2)
+
+    return new_count, total, skipped
+

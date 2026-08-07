@@ -42,30 +42,20 @@ def sync(days: int | None, force: bool):
 
     console.print(f"[bold]Syncing receipts since[/bold] {since_label} …")
 
-    with console.status("[cyan]Fetching receipt list…") as status:
+    with console.status("[cyan]Syncing…") as status:
+        def progress(current, total, skipped):
+            status.update(f"[cyan]{current}/{total} fetched, {skipped} skipped…")
+
         try:
-            stubs = client.list_tickets(since)
+            new_count, total, skipped = client.sync_all(
+                since=since, force=force, progress_cb=progress, path=_db_path()
+            )
         except Exception as e:
-            console.print(f"[red]Error fetching ticket list:[/red] {e}")
+            console.print(f"[red]Sync error:[/red] {e}")
             sys.exit(1)
 
-        total = len(stubs)
-        console.print(f"Found [bold]{total}[/bold] receipts to fetch.")
-
-        new_count = 0
-        for i, stub in enumerate(stubs):
-            status.update(f"[cyan]Fetching {i+1}/{total}: {stub['id']}…")
-            try:
-                receipt, items = client.get_ticket(stub["id"])
-                db.upsert_receipt(receipt, items, _db_path())
-                new_count += 1
-            except Exception as e:
-                console.print(f"[yellow]Warning: skipping {stub['id']}: {e}[/yellow]")
-
-            import time
-            time.sleep(0.2)
-
-    console.print(f"[green]Done.[/green] Stored {new_count}/{total} receipts.")
+    skip_msg = f", [dim]{skipped} already cached[/dim]" if skipped else ""
+    console.print(f"[green]Done.[/green] Fetched {new_count}/{total} receipts{skip_msg}.")
 
 
 @cli.command()
