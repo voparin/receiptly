@@ -146,12 +146,7 @@ async def stats_basket(top_n: int = 10, min_pct: int = 20):
 @app.get("/stats/yoy", response_class=HTMLResponse)
 async def stats_yoy():
     rows = _db().yoy_spend()
-    enriched = []
-    for i, r in enumerate(rows):
-        prev = rows[i - 1]["spend"] if i > 0 else None
-        diff = r["spend"] - prev if prev else None
-        pct = diff / prev * 100 if prev else None
-        enriched.append({**r, "diff": diff, "pct": pct})
+    enriched = _db().yoy_change(rows)
     return _render("stats_yoy.html", path="/stats/yoy",
                    rows=enriched,
                    yoy_json=json.dumps({
@@ -245,3 +240,11 @@ async def sync_trigger():
     if not _sync_status["running"]:
         threading.Thread(target=_run_sync, daemon=True).start()
     return RedirectResponse("/?syncing=1", status_code=303)
+
+
+# ── JSON API (/api/v1) ────────────────────────────────────────────────────────
+
+from web.api import public as _api_public, router as _api_router  # noqa: E402
+
+app.include_router(_api_public)
+app.include_router(_api_router)

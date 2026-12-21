@@ -769,6 +769,18 @@ def yoy_spend(path: str | None = None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def yoy_change(rows: list[dict]) -> list[dict]:
+    """Add `diff` and `pct` (vs. the previous year's spend) to yoy_spend() rows.
+    Both are None for the first year or when the previous year's spend is 0."""
+    enriched = []
+    for i, r in enumerate(rows):
+        prev = rows[i - 1]["spend"] if i > 0 else None
+        diff = r["spend"] - prev if prev else None
+        pct = diff / prev * 100 if prev else None
+        enriched.append({**r, "diff": diff, "pct": pct})
+    return enriched
+
+
 def stats(path: str | None = None) -> dict:
     with _conn(path) as db:
         total_receipts = db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
