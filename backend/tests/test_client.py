@@ -236,3 +236,26 @@ class TestSyncAll:
         assert len(result) == 3
         new_count, total, skipped = result
         assert new_count == 0 and total == 0 and skipped == 0
+
+    @respx.mock
+    def test_failed_detail_fetch_is_reported_not_swallowed(self, tmp_db, caplog):
+        from lidl import client as c
+        respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+            return_value=httpx.Response(200, json=TICKET_LIST_RESPONSE)
+        )
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/t-001").mock(
+            return_value=httpx.Response(500)
+        )
+        respx.get("https://tickets.lidlplus.com/api/v3/HU/tickets/t-002").mock(
+            return_value=httpx.Response(200, json={
+                "id": "t-002", "date": "2024-04-01T11:00:00",
+                "store": {"name": "LIDL", "address": ""},
+                "totalAmount": 800.0, "currency": "HUF", "itemsLine": [],
+            })
+        )
+        errors: list[tuple[str, str]] = []
+        with caplog.at_level("WARNING", logger="lidl.client"):
+            new_count, total, skipped = c.sync_all(path=tmp_db, errors=errors)
+        assert new_count == 1 and total == 2
+        assert [tid for tid, _ in errors] == ["t-001"]
+        assert "t-001" in caplog.text

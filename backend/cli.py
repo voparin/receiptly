@@ -46,9 +46,11 @@ def sync(days: int | None, force: bool):
         def progress(current, total, skipped):
             status.update(f"[cyan]{current}/{total} fetched, {skipped} skipped…")
 
+        errors: list[tuple[str, str]] = []
         try:
             new_count, total, skipped = client.sync_all(
-                since=since, force=force, progress_cb=progress, path=_db_path()
+                since=since, force=force, progress_cb=progress, path=_db_path(),
+                errors=errors,
             )
         except Exception as e:
             console.print(f"[red]Sync error:[/red] {e}")
@@ -56,6 +58,10 @@ def sync(days: int | None, force: bool):
 
     skip_msg = f", [dim]{skipped} already cached[/dim]" if skipped else ""
     console.print(f"[green]Done.[/green] Fetched {new_count}/{total} receipts{skip_msg}.")
+    if errors:
+        console.print(f"[yellow]{len(errors)} receipt(s) failed:[/yellow]")
+        for ticket_id, msg in errors:
+            console.print(f"  {ticket_id}: {msg}")
 
 
 @cli.command()

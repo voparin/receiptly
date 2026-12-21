@@ -230,8 +230,10 @@ def _run_sync():
         def progress(current, total, skipped):
             _sync_status["message"] = f"Fetching {current}/{total}… ({skipped} skipped)"
 
-        new_count, total, skipped = client.sync_all(progress_cb=progress)
-        _sync_status["message"] = f"Done — {new_count} new, {skipped} already cached."
+        errors: list[tuple[str, str]] = []
+        new_count, total, skipped = client.sync_all(progress_cb=progress, errors=errors)
+        failed = f", {len(errors)} failed" if errors else ""
+        _sync_status["message"] = f"Done — {new_count} new, {skipped} already cached{failed}."
     except Exception as e:
         _sync_status["message"] = f"Error: {e}"
     finally:

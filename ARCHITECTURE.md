@@ -1,25 +1,31 @@
 # Architecture
 
+## Repository layout
+Monorepo. `backend/` holds the Python app (CLI, web UI, API client, SQLite). An Android client
+(`android/`) will talk to the backend over a JSON API whose OpenAPI spec is committed in `api/`.
+The backend stays the single source of truth for Lidl auth, parsing, storage and analytics, so
+the reverse-engineered parts never have to be ported to the app.
+
 ## Auth flow
 OAuth2 PKCE authorization-code flow against `accounts.lidl.com`.
 
 - **Client ID:** `LidlPlusNativeClient` (hardcoded public credential from reverse engineering)
 - **Initial login:** Playwright opens a Chromium browser, user completes phone + password + SMS 2FA interactively. The OAuth callback URL (`com.lidlplus.app://callback?code=...`) is intercepted to extract the auth code.
 - **Token exchange:** POST to `accounts.lidl.com/connect/token` with code + PKCE verifier → returns `access_token` (short-lived) + `refresh_token` (long-lived).
-- **Token persistence:** `refresh_token` is written back to `.env` (via `python-dotenv` rewrite). `access_token` is kept in memory only.
-- **Refresh:** On every API call, check token expiry. If expired, POST to `/connect/token` with `grant_type=refresh_token`. No browser needed after first login.
+- **Token persistence:** `refresh_token`, `access_token` and its expiry (`LIDL_TOKEN_EXPIRES_AT`, 60 s safety margin) are written back to `.env` via `python-dotenv`, so separate CLI invocations reuse a still-valid access token.
+- **Refresh:** On every API call, check token expiry. If expired, POST to `/connect/token` with `grant_type=refresh_token` and persist the rotated tokens. No browser needed after first login.
 
 ## API client
 Base URL: `https://tickets.lidlplus.com/api`
 
 - `GET /v2/<country>/tickets?pageNumber=N` — paginated list, returns `{tickets, totalCount, size}`
 - `GET /v3/<country>/tickets/<id>` — full receipt detail with line items
-- All requests: `Authorization: Bearer <access_token>`, `App-Version: 24.1.0`, `Operating-System: iOS`
+- All requests: `Authorization: Bearer <access_token>` plus app-identifying headers (`App-Version`, `Operating-System: iOS`, `App-Identifier`); the single source of truth is `_APP_HEADERS` in `backend/lidl/auth.py`.
 
 Pagination: fetch pages until `len(accumulated) >= totalCount`.
 
 ## Database
-SQLite via Python stdlib `sqlite3`. Single file at `LIDL_DB_PATH` (default `lidl.db`).
+SQLite via Python stdlib `sqlite3`. Single file at `LIDL_DB_PATH` (default `lidl.db`, relative to the working directory — normally `backend/`).
 
 ### Schema
 ```sql
@@ -50,13 +56,15 @@ CREATE INDEX idx_receipts_date ON receipts(date);
 
 Upsert on sync: `INSERT OR REPLACE` for receipts, delete + re-insert for line items.
 
+Sync is incremental: already-cached receipt IDs are skipped unless `--force`. A receipt whose detail fetch fails is logged and reported (CLI and web UI) rather than silently dropped; the rest of the sync continues.
+
 ## Search
 Two-pass:
 1. SQL `LIKE '%query%'` (case-insensitive via `COLLATE NOCASE`) for exact substring matches — fast.
 2. `thefuzz` fuzzy match on all distinct item names for typo tolerance — applied only when SQL returns 0 results.
 
 ## CLI
-Built with `click`. Rich tables for output. Commands: `sync`, `search`, `show`, `stats`.
+Built with `click`. Rich tables for output. Commands: `login`, `sync`, `search`, `show`, `stats` (+ subcommands), `items`, `serve`.
 
 ## Why not use the `lidl-plus` PyPI package
-The `Andre0512/lidl-plus` package exists but is unmaintained (last commit 2023) and bundles Selenium. We implement a thinner client with Playwright (already needed for browser automation) and `httpx` for async HTTP. This gives us full control and avoids a dependency that may break silently.
+The `Andre0512/lidl-plus` package exists but is unmaintained (last commit 2023) and bundles Selenium. We implement a thinner client with Playwright (already needed for browser automation) and `httpx` for HTTP. This gives us full control and avoids a dependency that may break silently.

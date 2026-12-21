@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import time
@@ -10,6 +11,8 @@ from lidl.auth import get_access_token, _APP_HEADERS
 
 _TICKETS_BASE = "https://tickets.lidlplus.com/api"
 _PAGE_SIZE = 100
+
+log = logging.getLogger(__name__)
 
 
 def _country() -> str:
@@ -186,13 +189,16 @@ def get_ticket(ticket_id: str) -> tuple[dict, list[dict]]:
 
 
 def sync_all(since: datetime | None = None, force: bool = False,
-             progress_cb=None, path: str | None = None) -> tuple[int, int, int]:
+             progress_cb=None, path: str | None = None,
+             errors: list[tuple[str, str]] | None = None) -> tuple[int, int, int]:
     """
     Fetch receipts and store in DB. Skips already-cached IDs unless force=True.
     Stops paginating stubs as soon as all remaining stubs on a page are cached.
 
     Returns (new_count, total_count, skipped_count).
     Calls progress_cb(current, total, skipped) if provided.
+    A receipt whose detail fetch fails is logged and skipped; pass `errors`
+    to collect (ticket_id, error message) pairs for reporting.
     """
     from lidl import db
 
@@ -228,8 +234,10 @@ def sync_all(since: datetime | None = None, force: bool = False,
             receipt, items = get_ticket(ticket_id)
             db.upsert_receipt(receipt, items, db_path)
             new_count += 1
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("Failed to sync receipt %s: %s", ticket_id, e)
+            if errors is not None:
+                errors.append((ticket_id, str(e)))
         time.sleep(0.2)
 
     return new_count, total, skipped
