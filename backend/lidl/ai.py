@@ -1,5 +1,5 @@
 """
-AI-powered analysis of purchase data using Claude.
+AI-powered analysis of purchase data using Claude (endpoint configurable via ANTHROPIC_BASE_URL).
 """
 import json
 import os
@@ -43,7 +43,7 @@ Rules:
 def _client():
     import anthropic
     return anthropic.Anthropic(
-        base_url=os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+        base_url=os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com",
         api_key=os.environ.get("ANTHROPIC_AUTH_TOKEN", ""),
     )
 

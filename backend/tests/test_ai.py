@@ -438,3 +438,10 @@ class TestChartDataEvents:
         with patch("lidl.ai._build_payload"):
             chunks = list(stream_analysis(selected_sections=["habits"], stop_event=stop))
         assert not events_of(chunks, "chart_data")
+
+
+def test_client_empty_base_url_falls_back_to_default(monkeypatch):
+    from lidl import ai
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "x")
+    assert str(ai._client().base_url).startswith("https://api.anthropic.com")
