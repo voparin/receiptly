@@ -167,7 +167,7 @@ def stats_summary():
         console.print("[yellow]No receipts cached. Run [bold]lidl sync[/bold] first.[/yellow]")
         return
 
-    console.print(f"\n[bold]Purchase Summary[/bold]")
+    console.print("\n[bold]Purchase Summary[/bold]")
     console.print(f"  Receipts:     {s['total_receipts']}")
     console.print(f"  Total spend:  [green bold]{_fmt(s['total_spend'])}[/green bold]")
     console.print(f"  Date range:   {s['earliest'][:10] if s['earliest'] else '?'} → {s['latest'][:10] if s['latest'] else '?'}")

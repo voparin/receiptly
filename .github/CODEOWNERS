@@ -1,0 +1,13 @@
+# High-risk paths: a human (the repo owner) owns them.
+# Enforced as required reviews once branch protection is available (see ARCHITECTURE.md).
+# Keep in sync with .github/protected-paths.txt.
+/.github/                    @voparin
+/.claude/                    @voparin
+/Makefile                    @voparin
+/scripts/                    @voparin
+/api/openapi.json            @voparin
+/backend/lidl/auth.py        @voparin
+/backend/lidl/client.py      @voparin
+/backend/pyproject.toml      @voparin
+/backend/uv.lock             @voparin
+/android/keystore/           @voparin

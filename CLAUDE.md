@@ -12,8 +12,9 @@ These rules exist so that works safely.
 
 ## Commands (run from repo root)
 ```sh
-make check          # everything that must be green before opening a PR
-make backend-check  # backend tests only
+make check          # everything that must be green before opening a PR (lint, tests, contract)
+make backend-check  # backend lint + tests
+make secrets        # scan staged changes for secrets (gitleaks)
 make backend-smoke  # fast subset (pre-commit hook)
 make api-spec       # regenerate api/openapi.json after any /api/v1 change
 make install-hooks  # install the pre-commit hook
@@ -24,7 +25,8 @@ make install-hooks  # install the pre-commit hook
    Never commit to `main` directly. Never merge locally — merging happens on GitHub via PR.
 2. If a design decision changes, update `ARCHITECTURE.md` in the same PR.
 3. Write a failing test first, then implement until it passes.
-4. `make check` must be green before you open or update a PR.
+4. `make check` must be green before you open or update a PR. CI re-runs it plus a secret scan and,
+   on `factory/*` branches, a protected-paths check (`.github/protected-paths.txt`).
 5. Open a PR that links its issue, states the risk tier (see below) and lists the test evidence.
 6. Update `BACKLOG.md` only for work that has no GitHub issue.
 
@@ -35,7 +37,8 @@ make install-hooks  # install the pre-commit hook
 ## Risk tiers
 - **High — a human must approve:** `backend/lidl/auth.py`, `backend/lidl/client.py` (reverse-engineered
   API and parser), DB schema changes, breaking API-contract changes (removing/renaming anything in `api/openapi.json`), anything under `.github/`,
-  `.claude/`, signing/release config, `Makefile`.
+  `.claude/`, `scripts/`, dependencies (`pyproject.toml`, `uv.lock`), signing/release config, `Makefile`.
+  Agent branches cannot change the protected subset at all (CI fails).
 - **Low:** UI, stats queries, tests, docs, additive API changes.
 
 ## Hard rules

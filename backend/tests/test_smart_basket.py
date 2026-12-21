@@ -78,7 +78,6 @@ def smart_db(tmp_path):
 class TestNameNormalisation:
     def test_fuzzy_variants_merged_into_canonical(self, smart_db):
         result = db.smart_basket_inflation(path=smart_db)
-        basket_names = [b["canonical"] for b in result["basket"]]
         # NOSZTALGIA KIFLI and NOSZTALG KIFLI should merge into one entry
         kifli_entries = [b for b in result["basket"]
                          if "KIFLI" in b["canonical"].upper()]
@@ -190,7 +189,7 @@ class TestMonthlyWithCanonicals:
         # NOSZTALGIA KIFLI and NOSZTALG KIFLI should be merged for cost calculation
         result = db.smart_basket_inflation(path=smart_db)
         # Every month where either variant was bought should have KIFLI in cost
-        kifli = next(b for b in result["basket"] if "KIFLI" in b["canonical"].upper())
+        assert any("KIFLI" in b["canonical"].upper() for b in result["basket"])
         for row in result["monthly"]:
             # All 10 recent receipts have some KIFLI variant → all months should have cost
             if row["month"] >= "2024-06":

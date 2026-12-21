@@ -18,7 +18,6 @@ import json
 import threading
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from lidl.ai import stream_analysis, SECTIONS
 
@@ -324,7 +323,6 @@ class TestEdgeCases:
         assert "Basket analysis here." in dones[0]["markdown"]
 
     def test_typical_basket_in_sections_list(self):
-        from lidl.ai import SECTIONS
         keys = [k for k, _ in SECTIONS]
         assert "typical_basket" in keys
 

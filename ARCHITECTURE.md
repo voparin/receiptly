@@ -6,6 +6,23 @@ Monorepo. `backend/` holds the Python app (CLI, web UI, API client, SQLite). An 
 The backend stays the single source of truth for Lidl auth, parsing, storage and analytics, so
 the reverse-engineered parts never have to be ported to the app.
 
+## Guardrails (CI and repo policy)
+Agents propose; deterministic checks decide. All gates run in `.github/workflows/ci.yml`:
+
+| Check (job name) | What it enforces |
+|---|---|
+| `backend (lint + tests + API contract)` | `make check`: `uv sync --locked` (lockfile matches), ruff (bug-catching rules), full pytest incl. the OpenAPI drift test |
+| `secret scan (gitleaks)` | No credentials in any commit of the PR |
+| `protected paths (agent branches)` | `factory/*` branches may not touch `.github/protected-paths.txt` paths (CI, `.claude/`, `Makefile`, `scripts/`, auth, deps, signing) |
+
+- **Local mirror:** the pre-commit hook runs gitleaks (if installed), ruff and the smoke tests.
+- **CODEOWNERS** marks the high-risk paths; it becomes enforcing once code-owner review is required.
+- **Actions are pinned by commit SHA**; Dependabot proposes updates (actions + `uv` deps) weekly.
+- **Server-side enforcement** (PR required, checks required, no force-push) is defined in
+  `scripts/apply-branch-protection.sh`. GitHub only offers rulesets for private repos on paid plans,
+  so until then the checks are advisory: nothing stops a direct push to `main`. The dark factory must
+  not run unattended before this is applied.
+
 ## Auth flow
 OAuth2 PKCE authorization-code flow against `accounts.lidl.com`.
 

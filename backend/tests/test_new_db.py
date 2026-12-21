@@ -6,7 +6,7 @@ Tests for newer db.py functions:
 """
 import pytest
 from lidl import db
-from tests.conftest import RECEIPTS, ITEMS
+from tests.conftest import RECEIPTS
 
 
 @pytest.fixture

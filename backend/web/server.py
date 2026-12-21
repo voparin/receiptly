@@ -1,7 +1,5 @@
 import json
 import threading
-import time
-import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv

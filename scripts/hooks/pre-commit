@@ -1,7 +1,13 @@
 #!/bin/sh
-# Pre-commit: run backend smoke tests (no network)
-echo "Running smoke tests..."
-if ! make -s backend-smoke; then
-    echo "Smoke tests failed. Commit aborted."
-    exit 1
+# Pre-commit: secret scan (if gitleaks is installed), lint, backend smoke tests.
+set -e
+if command -v gitleaks >/dev/null 2>&1; then
+    echo "Scanning staged changes for secrets..."
+    make -s secrets || { echo "Possible secret staged. Commit aborted."; exit 1; }
+else
+    echo "warning: gitleaks not installed — skipping local secret scan (CI still runs it). brew install gitleaks"
 fi
+echo "Linting..."
+make -s backend-lint || { echo "Lint failed. Commit aborted (try: cd backend && uv run ruff check . --fix)."; exit 1; }
+echo "Running smoke tests..."
+make -s backend-smoke || { echo "Smoke tests failed. Commit aborted."; exit 1; }

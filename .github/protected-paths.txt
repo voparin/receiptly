@@ -1,0 +1,11 @@
+# Paths an agent branch (factory/*) may never change. One shell glob per line.
+# Humans change these in their own PRs. Keep in sync with .github/CODEOWNERS.
+.github/*
+.claude/*
+Makefile
+scripts/*
+backend/lidl/auth.py
+backend/pyproject.toml
+backend/uv.lock
+android/keystore/*
+android/app/signing.gradle.kts

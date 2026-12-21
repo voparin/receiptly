@@ -15,7 +15,6 @@ Covers:
 - Pagination params passed through
 - Client-side sortable tables: data-sort attributes present on all sortable tables
 """
-import json
 import os
 import pytest
 import warnings
