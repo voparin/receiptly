@@ -103,6 +103,18 @@ same FastAPI app as the HTML UI.
 - **operationIds** are the handler names (`receipt_detail`, `stats_yoy`, …) for clean generated method names.
 - **Not yet exposed:** basket inflation (`/stats/basket`) and AI insights (SSE stream).
 
+## Synthetic data and the fake Lidl API
+Real data (`lidl.db`) and real credentials (`.env`) never reach agents, CI or screenshots.
+- `lidl/fake_data.py` generates deterministic fictional receipts (seeded): weekday rhythm, a stable
+  staple basket, co-purchased pairs, per-item inflation, rare price spikes, discounts, a mid-history
+  product rename and accented names, so every stats query has meaningful data. IDs start with `FAKE`.
+  `lidl seed-fake` writes them to a DB and refuses any DB holding non-`FAKE` receipts.
+- `lidl/fake_lidl.py` serves the token, ticket-list and ticket-detail endpoints from that data, in the
+  Hungarian HTML or the JSON receipt format, with optional failure injection. End-to-end tests run the
+  real `auth` + `client` + parser + DB against it.
+- The client reaches it through `LIDL_ACCOUNTS_BASE` / `LIDL_TICKETS_BASE`. These are refused unless
+  they point at localhost, so a mis-set variable can never send real tokens to another host.
+
 ## Search
 Two-pass:
 1. SQL `LIKE '%query%'` (case-insensitive via `COLLATE NOCASE`) for exact substring matches — fast.

@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from dotenv import dotenv_values, set_key
 
-_TOKEN_URL = "https://accounts.lidl.com/connect/token"
+_ACCOUNTS_BASE = "https://accounts.lidl.com"
 _AUTH_URL = "https://accounts.lidl.com/connect/authorize"
 _CLIENT_ID = "LidlPlusNativeClient"
 _REDIRECT_URI = "com.lidlplus.app://callback"
@@ -22,6 +22,23 @@ _APP_HEADERS = {
     "App-Identifier": "com.lidl.eci.lidl.plus",
     "Accept-Language": "en",
 }
+
+
+def local_override(var: str, default: str) -> str:
+    """Return env `var` if set, else `default`. Overrides exist only to point the client
+    at a local fake server (lidl.fake_lidl), so anything but localhost is refused —
+    a mis-set variable must never send real credentials to another host."""
+    from urllib.parse import urlparse
+    value = os.getenv(var, "").rstrip("/")
+    if not value:
+        return default
+    if urlparse(value).hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise RuntimeError(f"{var} may only point to localhost (fake server), got {value!r}")
+    return value
+
+
+def _token_url() -> str:
+    return local_override("LIDL_ACCOUNTS_BASE", _ACCOUNTS_BASE) + "/connect/token"
 
 
 def _pkce_pair() -> tuple[str, str]:
@@ -52,7 +69,7 @@ def _save_tokens(access_token: str, refresh_token: str, expires_in: int) -> None
 def _exchange_code(code: str, verifier: str) -> dict:
     cred = base64.b64encode(f"{_CLIENT_ID}:secret".encode()).decode()
     resp = httpx.post(
-        _TOKEN_URL,
+        _token_url(),
         headers={"Authorization": f"Basic {cred}", **_APP_HEADERS},
         data={
             "grant_type": "authorization_code",
@@ -69,7 +86,7 @@ def _exchange_code(code: str, verifier: str) -> dict:
 def _refresh(refresh_token: str) -> dict:
     cred = base64.b64encode(f"{_CLIENT_ID}:secret".encode()).decode()
     resp = httpx.post(
-        _TOKEN_URL,
+        _token_url(),
         headers={"Authorization": f"Basic {cred}", **_APP_HEADERS},
         data={
             "grant_type": "refresh_token",

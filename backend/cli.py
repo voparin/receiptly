@@ -380,5 +380,35 @@ def login():
         sys.exit(1)
 
 
+@cli.command("seed-fake")
+@click.option("--path", default="fake.db", show_default=True, help="SQLite file to create.")
+@click.option("--seed", default=42, show_default=True, help="Random seed (same seed, same data).")
+@click.option("--start", default="2022-01-01", show_default=True, help="First day of history.")
+@click.option("--force", is_flag=True, help="Replace an existing fake DB.")
+def seed_fake(path: str, seed: int, start: str, force: bool):
+    """Create a DB of synthetic receipts (for development, demos and screenshots)."""
+    from pathlib import Path
+    from lidl import db, fake_data
+
+    target = Path(path)
+    if target.exists():
+        with db._conn(path) as conn:
+            real = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='receipts'").fetchone()[0] and \
+                conn.execute("SELECT COUNT(*) FROM receipts WHERE id NOT LIKE 'FAKE%'").fetchone()[0]
+        if real:
+            console.print(f"[red]Refusing:[/red] {path} contains {real} real receipt(s). "
+                          "seed-fake only writes to fake databases.")
+            sys.exit(1)
+        if not force:
+            console.print(f"[red]{path} exists.[/red] Use --force to replace it.")
+            sys.exit(1)
+        target.unlink()
+
+    count = fake_data.seed_db(path, fake_data.generate(seed=seed, start=start))
+    console.print(f"[green]Created {path}[/green] with {count} synthetic receipts. "
+                  f"Try: LIDL_DB_PATH={path} uv run lidl serve")
+
+
 if __name__ == "__main__":
     cli()

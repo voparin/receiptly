@@ -11,7 +11,15 @@ uv run lidl login      # browser opens for SMS 2FA
 uv run lidl sync       # fetch all receipts into lidl.db
 uv run lidl serve      # web UI on http://localhost:8000
 ```
-Agents and CI never run `login` or `sync` against the real API: all tests mock HTTP with `respx`.
+Agents and CI never run `login` or `sync` against the real API, and never open `lidl.db`.
+Use synthetic data instead:
+```sh
+uv run lidl seed-fake                        # fake.db: ~3 years of realistic fictional receipts
+LIDL_DB_PATH=fake.db uv run lidl serve       # browse it in the web UI / call /api/v1
+uv run python -m lidl.fake_lidl --port 8900  # fake Lidl Plus API (token + tickets endpoints)
+```
+To sync against the fake API: `LIDL_ACCOUNTS_BASE=http://127.0.0.1:8900 LIDL_TICKETS_BASE=http://127.0.0.1:8900/api`
+plus a throwaway `LIDL_ENV_FILE` containing `LIDL_REFRESH_TOKEN=anything`. These overrides accept localhost only.
 
 ## Tests
 ```sh
@@ -27,6 +35,8 @@ names, amounts or IDs.
 - `lidl/db.py` — SQLite schema, upsert, every stats/analytics query
 - `lidl/search.py` — SQL LIKE + fuzzy fallback
 - `lidl/ai.py` — Claude-powered insights (streams sections)
+- `lidl/fake_data.py` — deterministic synthetic receipts + Lidl API payloads (HTML/JSON)
+- `lidl/fake_lidl.py` — fake Lidl Plus API server for end-to-end tests and local dev
 - `cli.py` — Click CLI entry point (`lidl`)
 - `web/server.py` — FastAPI app: HTML pages (Jinja templates in `web/templates/`)
 - `web/api.py` — JSON API `/api/v1` (bearer auth, Pydantic response models) — the Android contract

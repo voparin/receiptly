@@ -1,6 +1,6 @@
 # One obvious command per job. Humans, agents and CI all use these targets.
 .PHONY: check backend-check backend-lint backend-test backend-smoke backend-sync-deps \
-        api-spec guard-test secrets install-hooks
+        api-spec guard-test secrets fake-db fake-lidl install-hooks
 
 check: backend-check guard-test  ## Everything that must be green before a PR (more targets join as layers are added)
 
@@ -27,6 +27,12 @@ guard-test:  ## Tests for the protected-paths guard script
 
 secrets:  ## Scan staged changes for secrets (needs gitleaks: `brew install gitleaks`)
 	gitleaks git --pre-commit --staged --redact --no-banner .
+
+fake-db:  ## Synthetic receipts DB at backend/fake.db (dev, demos, screenshots). Serve: LIDL_DB_PATH=fake.db uv run lidl serve
+	cd backend && uv run lidl seed-fake --path fake.db --force
+
+fake-lidl:  ## Fake Lidl Plus API on :8900 (point the client at it with LIDL_ACCOUNTS_BASE / LIDL_TICKETS_BASE)
+	cd backend && uv run python -m lidl.fake_lidl --port 8900
 
 install-hooks:
 	sh scripts/install-hooks.sh

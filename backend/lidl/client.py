@@ -7,12 +7,16 @@ from html import unescape
 
 import httpx
 
-from lidl.auth import get_access_token, _APP_HEADERS
+from lidl.auth import get_access_token, local_override, _APP_HEADERS
 
 _TICKETS_BASE = "https://tickets.lidlplus.com/api"
 _PAGE_SIZE = 100
 
 log = logging.getLogger(__name__)
+
+
+def _tickets_base() -> str:
+    return local_override("LIDL_TICKETS_BASE", _TICKETS_BASE)
 
 
 def _country() -> str:
@@ -144,7 +148,7 @@ def list_tickets(since: datetime | None = None, page_size: int = _PAGE_SIZE) -> 
     with httpx.Client(timeout=30) as http:
         while True:
             resp = http.get(
-                f"{_TICKETS_BASE}/v2/{country}/tickets",
+                f"{_tickets_base()}/v2/{country}/tickets",
                 headers=_headers(),
                 params={"pageNumber": page, "pageSize": page_size},
             )
@@ -181,7 +185,7 @@ def get_ticket(ticket_id: str) -> tuple[dict, list[dict]]:
     country = _country()
     with httpx.Client(timeout=30) as client:
         resp = client.get(
-            f"{_TICKETS_BASE}/v3/{country}/tickets/{ticket_id}",
+            f"{_tickets_base()}/v3/{country}/tickets/{ticket_id}",
             headers=_headers(),
         )
         resp.raise_for_status()
