@@ -58,6 +58,22 @@ Upsert on sync: `INSERT OR REPLACE` for receipts, delete + re-insert for line it
 
 Sync is incremental: already-cached receipt IDs are skipped unless `--force`. A receipt whose detail fetch fails is logged and reported (CLI and web UI) rather than silently dropped; the rest of the sync continues.
 
+## JSON API (`/api/v1`)
+The contract between backend and Android app. Lives in `backend/web/api.py`, mounted on the
+same FastAPI app as the HTML UI.
+
+- **Auth:** every route except `/api/v1/health` requires `Authorization: Bearer <RECEIPTLY_API_TOKEN>`
+  (constant-time compare). If the token is unset the API fails closed (503), so a fresh deployment
+  is never accidentally open. The HTML UI is unauthenticated and must stay on a private network.
+- **Contract:** `api/openapi.json` is generated from the API routes only (`make api-spec`) and
+  committed. `tests/test_api_contract.py` fails when it drifts from the code. The Android client
+  is generated from this file. Removing or renaming a field/route/parameter is a breaking change
+  (high risk); adding is fine.
+- **Strictness:** unlike the lenient HTML routes, invalid parameters return 422 (enums for sort
+  keys, bounded paging), so clients get typed enums instead of silent fallbacks.
+- **operationIds** are the handler names (`receipt_detail`, `stats_yoy`, …) for clean generated method names.
+- **Not yet exposed:** basket inflation (`/stats/basket`) and AI insights (SSE stream).
+
 ## Search
 Two-pass:
 1. SQL `LIKE '%query%'` (case-insensitive via `COLLATE NOCASE`) for exact substring matches — fast.

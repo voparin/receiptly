@@ -29,9 +29,12 @@ names, amounts or IDs.
 - `lidl/ai.py` — Claude-powered insights (streams sections)
 - `cli.py` — Click CLI entry point (`lidl`)
 - `web/server.py` — FastAPI app: HTML pages (Jinja templates in `web/templates/`)
+- `web/api.py` — JSON API `/api/v1` (bearer auth, Pydantic response models) — the Android contract
 - `tests/` — pytest; `conftest.py` holds the shared synthetic data
 
 ## Conventions
 - New DB queries go in `lidl/db.py`, take `path: str | None = None`, return plain dicts/lists.
-- Web routes stay thin: call `db.*`, then render.
+- Web routes stay thin: call `db.*`, then render. Shared logic goes in `lidl/`, not in routes.
+- API routes: explicit Pydantic `response_model`, validated params (`Query(ge=…)`, `Literal` enums),
+  errors via `HTTPException`. After any change run `make api-spec` and commit `api/openapi.json`.
 - Every new query or route gets a test using the `conftest.py` data.

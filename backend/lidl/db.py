@@ -117,7 +117,7 @@ def list_receipts(page: int = 1, size: int = 50, path: str | None = None) -> tup
         total = db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
         rows = db.execute(
             """SELECT id, date, store_name, store_address, total, currency
-               FROM receipts ORDER BY date DESC LIMIT ? OFFSET ?""",
+               FROM receipts ORDER BY date DESC, id DESC LIMIT ? OFFSET ?""",
             (size, offset),
         ).fetchall()
     return [dict(r) for r in rows], total
@@ -686,6 +686,7 @@ def monthly_spend(path: str | None = None) -> list[dict]:
                       SUM(total) AS spend,
                       AVG(total) AS avg_basket
                FROM receipts
+               WHERE strftime('%Y-%m', date) IS NOT NULL
                GROUP BY month
                ORDER BY month"""
         ).fetchall()
@@ -701,6 +702,7 @@ def spend_by_weekday(path: str | None = None) -> list[dict]:
                       SUM(total) AS spend,
                       AVG(total) AS avg_basket
                FROM receipts
+               WHERE strftime('%w', date) IS NOT NULL
                GROUP BY weekday
                ORDER BY weekday"""
         ).fetchall()
@@ -763,10 +765,23 @@ def yoy_spend(path: str | None = None) -> list[dict]:
                       SUM(total) AS spend,
                       AVG(total) AS avg_basket
                FROM receipts
+               WHERE strftime('%Y', date) IS NOT NULL
                GROUP BY year
                ORDER BY year"""
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def yoy_change(rows: list[dict]) -> list[dict]:
+    """Add `diff` and `pct` (vs. the previous year's spend) to yoy_spend() rows.
+    Both are None for the first year or when the previous year's spend is 0."""
+    enriched = []
+    for i, r in enumerate(rows):
+        prev = rows[i - 1]["spend"] if i > 0 else None
+        diff = r["spend"] - prev if prev else None
+        pct = diff / prev * 100 if prev else None
+        enriched.append({**r, "diff": diff, "pct": pct})
+    return enriched
 
 
 def stats(path: str | None = None) -> dict:
