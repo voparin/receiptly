@@ -404,7 +404,7 @@ def seed_fake(path: str, seed: int, start: str, force: bool):
     if kind == "unknown":
         console.print(f"[red]Refusing:[/red] {path} could not be read (locked?). Nothing was changed.")
         sys.exit(1)
-    if kind == "fake" and not force:
+    if kind in ("fake", "initialised") and not force:
         console.print(f"[red]{path} exists.[/red] Use --force to replace it.")
         sys.exit(1)
 

@@ -28,7 +28,8 @@ def _conn(path: str | None = None):
 def classify_db(path: str) -> str:
     """Classify a DB file, read-only. Callers must treat anything unexpected as a refusal.
 
-    'empty'   — missing, a 0-byte file with no pending WAL data, or no receipts yet
+    'empty'   — missing, or a 0-byte file with no pending WAL data
+    'initialised' — a receipts table with no rows (e.g. after `lidl serve` ran once)
     'fake'    — a receipts table whose IDs all start with FAKE
     'real'    — a receipts table with any other ID
     'other'   — not SQLite, or SQLite without a receipts table
@@ -52,7 +53,7 @@ def classify_db(path: str) -> str:
     except sqlite3.DatabaseError:
         return "other"
     if total == 0:
-        return "empty"
+        return "initialised"
     return "real" if real else "fake"
 
 

@@ -209,7 +209,7 @@ def sync_all(since: datetime | None = None, force: bool = False,
     db_path = path or os.getenv("LIDL_DB_PATH", "lidl.db")
     kind = db.classify_db(db_path)
     if fake_mode():
-        if kind not in ("empty", "fake"):  # fail closed: real, other or unreadable
+        if kind not in ("empty", "fake"):  # fail closed: real, initialised, other or unreadable
             raise RuntimeError(f"Refusing to sync fake-server data into {db_path} ({kind} DB). "
                                "Use a separate DB (e.g. LIDL_DB_PATH=fake-sync.db).")
     elif kind == "fake":

@@ -5,6 +5,8 @@ Agents, CI and screenshot tests use these instead of real purchase data, so they
 must be deterministic, realistic enough to exercise every stats query, and
 round-trip through the real client and parser.
 """
+from pathlib import Path
+
 import pytest
 
 from lidl import db, fake_data
@@ -406,10 +408,10 @@ class TestFakeModeContentChecks:
 
 
 class TestClassifyDbFailsClosed:
-    def test_initialised_db_without_receipts_is_empty(self, tmp_path):
+    def test_initialised_db_without_receipts_is_initialised(self, tmp_path):
         path = str(tmp_path / "new.db")
         db.init(path)
-        assert db.classify_db(path) == "empty"
+        assert db.classify_db(path) == "initialised"
 
     def test_path_with_uri_special_characters(self, tmp_path):
         d = tmp_path / "odd#dir?x%20"
@@ -464,3 +466,80 @@ class TestClassifyDbFailsClosed:
         fake_data.seed_db(path, fake_data.generate(seed=1, start="2024-12-01", end="2024-12-10"))
         with pytest.raises(RuntimeError, match="fake"):
             client.sync_all(path=path)
+
+
+# ── third review ──────────────────────────────────────────────────────────────
+
+class TestInitialisedDbIsProtected:
+    def test_seed_fake_needs_force_for_initialised_db(self, tmp_path):
+        from click.testing import CliRunner
+        from cli import cli
+        path = str(tmp_path / "lidl.db")
+        db.init(path)
+        r = CliRunner().invoke(cli, ["seed-fake", "--path", path, "--start", "2024-12-01"])
+        assert r.exit_code != 0 and "--force" in r.output
+        assert db.classify_db(path) == "initialised"
+
+    def test_fake_sync_refuses_initialised_db(self, tmp_path, monkeypatch):
+        from lidl import client
+        path = str(tmp_path / "lidl.db")
+        db.init(path)
+        f = tmp_path / "fake.env"
+        f.write_text("LIDL_REFRESH_TOKEN=fake-start\n")
+        monkeypatch.setenv("LIDL_ENV_FILE", str(f))
+        monkeypatch.setenv("LIDL_ACCOUNTS_BASE", "http://127.0.0.1:9")
+        monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
+        with pytest.raises(RuntimeError, match="initialised"):
+            client.sync_all(path=path)
+
+    def test_real_sync_accepts_initialised_db(self, tmp_path, monkeypatch):
+        import httpx
+        import respx
+        from lidl import client
+        path = str(tmp_path / "lidl.db")
+        db.init(path)
+        monkeypatch.setattr("lidl.client.get_access_token", lambda: "t")
+        monkeypatch.setenv("LIDL_COUNTRY", "HU")
+        with respx.mock:
+            respx.get("https://tickets.lidlplus.com/api/v2/HU/tickets").mock(
+                return_value=httpx.Response(200, json={"tickets": [], "totalCount": 0}))
+            assert client.sync_all(path=path) == (0, 0, 0)
+
+
+class TestEnvFilePathIsTheSameOneChecked:
+    def test_whitespace_around_env_file_path(self, tmp_path, monkeypatch):
+        from lidl import auth
+        (tmp_path / "fake.env").write_text("LIDL_REFRESH_TOKEN=fake-start\n")
+        monkeypatch.setenv("LIDL_ENV_FILE", f"  {tmp_path / 'fake.env'}  ")
+        assert auth._env_path() == tmp_path / "fake.env"
+
+
+class TestHermeticSafetyNet:
+    def test_db_path_is_a_throwaway(self):
+        import os
+        p = os.environ.get("LIDL_DB_PATH", "")
+        assert p and Path(p).name != "lidl.db" or "pytest" in p
+
+    def test_real_credentials_are_not_in_the_environment(self):
+        import os
+        for var in ("LIDL_REFRESH_TOKEN", "LIDL_ACCESS_TOKEN", "LIDL_PASSWORD", "LIDL_PHONE",
+                    "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+            assert not os.environ.get(var), var
+
+    def test_dns_lookups_are_refused(self):
+        import socket
+        with pytest.raises(RuntimeError, match="network"):
+            socket.getaddrinfo("accounts.lidl.com", 443)
+
+    def test_connect_ex_is_refused(self):
+        import socket
+        s = socket.socket()
+        try:
+            with pytest.raises(RuntimeError, match="network"):
+                s.connect_ex(("93.184.216.34", 80))
+        finally:
+            s.close()
+
+    def test_localhost_still_works(self):
+        import socket
+        assert socket.getaddrinfo("127.0.0.1", 80)

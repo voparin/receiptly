@@ -52,7 +52,7 @@ def fake_mode() -> bool:
     if not env_file:
         raise RuntimeError("Fake mode needs LIDL_ENV_FILE pointing to a throwaway env file (not .env), "
                            "so real tokens are never sent to the fake server or overwritten.")
-    target = Path(env_file)
+    target = _env_path()  # exactly the file tokens will be read from and written to
     for real_env in (Path(".env"), Path(__file__).resolve().parents[1] / ".env"):
         if target.exists() and real_env.exists() and os.path.samefile(target, real_env):
             raise RuntimeError(f"Fake mode refuses LIDL_ENV_FILE={env_file}: that is the real .env.")
@@ -85,7 +85,8 @@ def _pkce_pair() -> tuple[str, str]:
 
 
 def _env_path() -> Path:
-    return Path(os.getenv("LIDL_ENV_FILE", ".env"))
+    """The env file tokens are read from and written to — also the one fake_mode() checks."""
+    return Path(os.getenv("LIDL_ENV_FILE", "").strip() or ".env")
 
 
 def _load_env() -> dict:
