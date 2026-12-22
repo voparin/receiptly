@@ -49,9 +49,21 @@ def fake_mode() -> bool:
         raise RuntimeError("Fake mode needs both LIDL_ACCOUNTS_BASE and LIDL_TICKETS_BASE set "
                            "(or neither), so requests never mix real and fake endpoints.")
     env_file = os.getenv("LIDL_ENV_FILE", "").strip()
-    if not env_file or Path(env_file).resolve() == Path(".env").resolve():
+    if not env_file:
         raise RuntimeError("Fake mode needs LIDL_ENV_FILE pointing to a throwaway env file (not .env), "
                            "so real tokens are never sent to the fake server or overwritten.")
+    target = Path(env_file)
+    for real_env in (Path(".env"), Path(__file__).resolve().parents[1] / ".env"):
+        if target.exists() and real_env.exists() and os.path.samefile(target, real_env):
+            raise RuntimeError(f"Fake mode refuses LIDL_ENV_FILE={env_file}: that is the real .env.")
+    # Content check — catches copies, hard links and symlinks of the real file wherever they
+    # live: in fake mode every stored token must be a fake one ("fake-…", as the fake server issues).
+    values = dotenv_values(target) if target.exists() else {}
+    for key in ("LIDL_REFRESH_TOKEN", "LIDL_ACCESS_TOKEN"):
+        value = (values.get(key) or "").strip()
+        if value and not value.startswith("fake-"):
+            raise RuntimeError(f"Fake mode refuses LIDL_ENV_FILE={env_file}: it holds a real {key}. "
+                               "Use a throwaway file, e.g. containing LIDL_REFRESH_TOKEN=fake-start.")
     return True
 
 
@@ -123,6 +135,9 @@ def _refresh(refresh_token: str) -> dict:
 
 def login_interactive() -> str:
     """Open browser for initial login. Returns access token."""
+    if fake_mode():
+        raise RuntimeError("lidl login is not available in fake mode: it would send a real "
+                           "Lidl login code to the fake server. Unset LIDL_ACCOUNTS_BASE/LIDL_TICKETS_BASE.")
     from playwright.sync_api import sync_playwright
 
     verifier, challenge = _pkce_pair()

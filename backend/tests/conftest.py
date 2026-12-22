@@ -70,3 +70,40 @@ def _reset_sync_status():
     server._sync_status.update(running=False, message="")
     yield
     server._sync_status.update(running=False, message="")
+
+
+@pytest.fixture(autouse=True)
+def _hermetic(tmp_path_factory, monkeypatch):
+    """Safety net for every test: never touch real credentials, the network or a browser.
+
+    - LIDL_ENV_FILE defaults to an empty throwaway file (tests may override it), so the
+      real backend/.env is never read or rewritten.
+    - Outbound connections are refused unless they go to localhost (respx mocks never
+      open sockets; the fake Lidl server listens on 127.0.0.1).
+    - Playwright refuses to launch (lidl login would open a real browser).
+    """
+    import socket
+
+    env_file = tmp_path_factory.mktemp("env") / "test.env"
+    env_file.write_text("")
+    monkeypatch.setenv("LIDL_ENV_FILE", str(env_file))
+
+    real_connect = socket.socket.connect
+
+    def guarded_connect(self, address):
+        host = address[0] if isinstance(address, tuple) else address
+        if isinstance(host, str) and host not in ("127.0.0.1", "::1", "localhost") \
+                and not host.startswith("/"):
+            raise RuntimeError(f"test tried to reach the network: {address!r}")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+
+    try:
+        import playwright.sync_api as pw
+
+        def no_browser(*a, **k):
+            raise RuntimeError("tests must not launch a browser")
+        monkeypatch.setattr(pw, "sync_playwright", no_browser)
+    except ImportError:
+        pass

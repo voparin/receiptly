@@ -207,9 +207,14 @@ def sync_all(since: datetime | None = None, force: bool = False,
     from lidl import db
 
     db_path = path or os.getenv("LIDL_DB_PATH", "lidl.db")
-    if fake_mode() and db.classify_db(db_path) == "real":
-        raise RuntimeError(f"Refusing to sync fake-server data into {db_path}: it holds real receipts. "
-                           "Use a separate DB (e.g. LIDL_DB_PATH=fake.db).")
+    kind = db.classify_db(db_path)
+    if fake_mode():
+        if kind not in ("empty", "fake"):  # fail closed: real, other or unreadable
+            raise RuntimeError(f"Refusing to sync fake-server data into {db_path} ({kind} DB). "
+                               "Use a separate DB (e.g. LIDL_DB_PATH=fake-sync.db).")
+    elif kind == "fake":
+        raise RuntimeError(f"Refusing to sync real receipts into {db_path}: it is a fake DB "
+                           "(agents and screenshots use it). Point LIDL_DB_PATH at your real DB.")
     db.init(db_path)
 
     # Load the set of already-cached IDs once up front

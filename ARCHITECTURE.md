@@ -114,8 +114,10 @@ Real data (`lidl.db`) and real credentials (`.env`) never reach agents, CI or sc
   real `auth` + `client` + parser + DB against it.
 - The client reaches it in **fake mode**, switched on by `LIDL_ACCOUNTS_BASE` / `LIDL_TICKETS_BASE`.
   `auth.fake_mode()` validates the whole setup: both variables together, localhost only, and an
-  explicit throwaway `LIDL_ENV_FILE` (never `.env`), so real tokens are never sent to or overwritten
-  by the fake server. `sync_all` refuses to write fake-server data into a DB holding real receipts.
+  explicit throwaway `LIDL_ENV_FILE` whose stored tokens are all `fake-…` (a content check, so copies,
+  links and other paths to the real `.env` are refused too); `lidl login` is disabled. `sync_all`
+  fails closed: in fake mode it only writes to empty or fake DBs; a real sync refuses a fake DB.
+- Tests are hermetic (`tests/conftest.py`): a throwaway env file, no non-localhost network, no browser.
 - `lidl seed-fake` only replaces empty files or verified fake DBs (`db.classify_db`); it builds in a
   temp file, swaps it in atomically and removes stale `-wal`/`-shm` files.
 

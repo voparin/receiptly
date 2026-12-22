@@ -401,6 +401,9 @@ def seed_fake(path: str, seed: int, start: str, force: bool):
         console.print(f"[red]Refusing:[/red] {path} exists and is not a receipts database. "
                       "seed-fake never deletes it, with or without --force.")
         sys.exit(1)
+    if kind == "unknown":
+        console.print(f"[red]Refusing:[/red] {path} could not be read (locked?). Nothing was changed.")
+        sys.exit(1)
     if kind == "fake" and not force:
         console.print(f"[red]{path} exists.[/red] Use --force to replace it.")
         sys.exit(1)

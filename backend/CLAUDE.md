@@ -20,12 +20,13 @@ uv run python -m lidl.fake_lidl --port 8900  # fake Lidl Plus API (token + ticke
 ```
 To sync against the fake API (all four variables are required; the client refuses otherwise):
 ```sh
-echo "LIDL_REFRESH_TOKEN=anything" > /tmp/fake.env
+echo "LIDL_REFRESH_TOKEN=fake-start" > /tmp/fake.env
 LIDL_ACCOUNTS_BASE=http://127.0.0.1:8900 LIDL_TICKETS_BASE=http://127.0.0.1:8900/api \
 LIDL_ENV_FILE=/tmp/fake.env LIDL_DB_PATH=fake-sync.db uv run lidl sync
 ```
-Fake mode guards: both overrides together and localhost only; `LIDL_ENV_FILE` must not be `.env`
-(real tokens are never sent or overwritten); syncing into a DB with real receipts is refused.
+Fake mode guards: both overrides together and localhost only; `LIDL_ENV_FILE` must hold only `fake-…`
+tokens (a real token anywhere is refused); only empty/fake DBs are synced into; `lidl login` is off.
+A real sync refuses a fake DB. Tests are hermetic (`tests/conftest.py`): no real .env, no network, no browser.
 
 ## Tests
 ```sh

@@ -300,7 +300,7 @@ class TestFakeModeGuards:
         monkeypatch.setenv("LIDL_ACCOUNTS_BASE", "http://127.0.0.1:9")
         monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
         monkeypatch.setenv("LIDL_ENV_FILE", str(real_home / "throwaway.env"))
-        with pytest.raises(RuntimeError, match="real receipts"):
+        with pytest.raises(RuntimeError, match=r"Refusing .*\(real DB\)"):
             client.sync_all(path=real_db)
         assert db.receipt_count(real_db) == 1
 
@@ -351,3 +351,116 @@ class TestSeedFakeSafety:
             p = tmp_path / f"f.db{suffix}"
             assert not p.exists() or b"STALE" not in p.read_bytes()
         assert db.receipt_count(str(path)) > 0
+
+
+# ── second review: content-based checks, fail closed ──────────────────────────
+
+class TestFakeModeContentChecks:
+    @pytest.fixture
+    def fake_env(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("LIDL_ACCOUNTS_BASE", "http://127.0.0.1:9")
+        monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
+        return tmp_path
+
+    @pytest.mark.parametrize("content", [
+        "LIDL_REFRESH_TOKEN=REAL-REFRESH\n",
+        "LIDL_REFRESH_TOKEN=fake-ok\nLIDL_ACCESS_TOKEN=eyJreal.access.token\n",
+    ])
+    def test_env_file_holding_a_real_token_is_refused_wherever_it_lives(self, fake_env, monkeypatch, content):
+        from lidl import auth
+        elsewhere = fake_env / "sub" / "copy-of-real.env"
+        elsewhere.parent.mkdir()
+        elsewhere.write_text(content)
+        monkeypatch.setenv("LIDL_ENV_FILE", str(elsewhere))
+        with pytest.raises(RuntimeError, match="real"):
+            auth._token_url()
+        assert elsewhere.read_text() == content
+
+    def test_symlink_to_real_env_is_refused(self, fake_env, monkeypatch):
+        from lidl import auth
+        real = fake_env / "real.env"
+        real.write_text("LIDL_REFRESH_TOKEN=REAL\n")
+        link = fake_env / "innocent.env"
+        link.symlink_to(real)
+        monkeypatch.setenv("LIDL_ENV_FILE", str(link))
+        with pytest.raises(RuntimeError, match="real"):
+            auth._token_url()
+
+    @pytest.mark.parametrize("content", ["", "LIDL_REFRESH_TOKEN=fake-start\n",
+                                         "LIDL_REFRESH_TOKEN=fake-refresh-1\nLIDL_ACCESS_TOKEN=fake-access-2\n"])
+    def test_fake_or_empty_env_file_is_accepted(self, fake_env, monkeypatch, content):
+        from lidl import auth
+        f = fake_env / "fake.env"
+        f.write_text(content)
+        monkeypatch.setenv("LIDL_ENV_FILE", str(f))
+        assert auth._token_url() == "http://127.0.0.1:9/connect/token"
+
+    def test_login_is_refused_in_fake_mode(self, fake_env, monkeypatch):
+        from lidl import auth
+        f = fake_env / "fake.env"
+        f.write_text("LIDL_REFRESH_TOKEN=fake-start\n")
+        monkeypatch.setenv("LIDL_ENV_FILE", str(f))
+        with pytest.raises(RuntimeError, match="fake mode"):
+            auth.login_interactive()
+
+
+class TestClassifyDbFailsClosed:
+    def test_initialised_db_without_receipts_is_empty(self, tmp_path):
+        path = str(tmp_path / "new.db")
+        db.init(path)
+        assert db.classify_db(path) == "empty"
+
+    def test_path_with_uri_special_characters(self, tmp_path):
+        d = tmp_path / "odd#dir?x%20"
+        d.mkdir()
+        path = str(d / "lidl.db")
+        db.init(path)
+        db.upsert_receipt({"id": "999", "date": "2024-01-01T10:00:00", "store_name": "x",
+                           "store_address": "", "total": 1.0, "currency": "HUF"}, [], path)
+        assert db.classify_db(path) == "real"
+
+    def test_zero_byte_file_with_data_in_wal_is_not_empty(self, tmp_path):
+        import sqlite3
+        path = tmp_path / "lidl.db"
+        con = sqlite3.connect(path)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE receipts (id TEXT)")
+        con.execute("INSERT INTO receipts VALUES ('999')")
+        con.commit()          # connection stays open: data lives in lidl.db-wal
+        try:
+            assert (tmp_path / "lidl.db-wal").stat().st_size > 0
+            if path.stat().st_size == 0:
+                assert db.classify_db(str(path)) != "empty"
+        finally:
+            con.close()
+
+    def test_unreadable_db_is_unknown(self, tmp_path, monkeypatch):
+        import sqlite3
+        path = tmp_path / "lidl.db"
+        db.init(str(path))
+
+        def boom(*a, **k):
+            raise sqlite3.OperationalError("database is locked")
+        monkeypatch.setattr("lidl.db.sqlite3.connect", boom)
+        assert db.classify_db(str(path)) == "unknown"
+
+    def test_fake_sync_refuses_unknown_db(self, tmp_path, monkeypatch):
+        from lidl import client
+        f = tmp_path / "fake.env"
+        f.write_text("LIDL_REFRESH_TOKEN=fake-start\n")
+        monkeypatch.setenv("LIDL_ENV_FILE", str(f))
+        monkeypatch.setenv("LIDL_ACCOUNTS_BASE", "http://127.0.0.1:9")
+        monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
+        monkeypatch.setattr("lidl.db.classify_db", lambda p: "unknown")
+        with pytest.raises(RuntimeError, match="Refusing"):
+            client.sync_all(path=str(tmp_path / "x.db"))
+
+    def test_real_sync_refuses_a_fake_db(self, tmp_path, monkeypatch):
+        from lidl import client
+        for var in ("LIDL_ACCOUNTS_BASE", "LIDL_TICKETS_BASE"):
+            monkeypatch.delenv(var, raising=False)
+        path = str(tmp_path / "fake.db")
+        fake_data.seed_db(path, fake_data.generate(seed=1, start="2024-12-01", end="2024-12-10"))
+        with pytest.raises(RuntimeError, match="fake"):
+            client.sync_all(path=path)

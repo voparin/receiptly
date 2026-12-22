@@ -26,21 +26,33 @@ def _conn(path: str | None = None):
 
 
 def classify_db(path: str) -> str:
-    """'empty' (missing or 0-byte file), 'fake' (receipts table, every ID starts with FAKE),
-    'real' (any other receipt) or 'other' (not SQLite, or no receipts table). Read-only."""
+    """Classify a DB file, read-only. Callers must treat anything unexpected as a refusal.
+
+    'empty'   — missing, a 0-byte file with no pending WAL data, or no receipts yet
+    'fake'    — a receipts table whose IDs all start with FAKE
+    'real'    — a receipts table with any other ID
+    'other'   — not SQLite, or SQLite without a receipts table
+    'unknown' — could not be read (locked, permissions, …)
+    """
     p = Path(path)
-    if not p.exists() or p.stat().st_size == 0:
+    wal = Path(f"{p}-wal")
+    if not p.exists() or (p.stat().st_size == 0 and (not wal.exists() or wal.stat().st_size == 0)):
         return "empty"
     try:
-        con = sqlite3.connect(f"file:{p.resolve()}?mode=ro", uri=True)
+        con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True)
         try:
             if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='receipts'").fetchone():
                 return "other"
-            real = con.execute("SELECT COUNT(*) FROM receipts WHERE id NOT LIKE 'FAKE%'").fetchone()[0]
+            total, real = con.execute(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE id NOT LIKE 'FAKE%') FROM receipts").fetchone()
         finally:
             con.close()
+    except sqlite3.OperationalError:
+        return "unknown"
     except sqlite3.DatabaseError:
         return "other"
+    if total == 0:
+        return "empty"
     return "real" if real else "fake"
 
 
