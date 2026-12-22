@@ -13,12 +13,18 @@ Agents propose; deterministic checks decide. All gates run in `.github/workflows
 |---|---|
 | `backend (lint + tests + API contract)` | `make check`: `uv sync --locked` (lockfile matches), ruff (bug-catching rules), full pytest incl. the OpenAPI drift test |
 | `secret scan (gitleaks)` | No credentials in any commit of the PR |
-| `protected paths` (`guard.yml`) | If the PR author or pusher is not a trusted human (`TRUSTED_AUTHORS` repo variable, default: repo owner), the PR may not touch `.github/protected-paths.txt` paths (CI, `.claude/`, `Makefile`, `scripts/`, auth, deps, signing). Renames count via the old name. Dependabot may change only dependency files and workflow pins |
+| `protected paths` (`guard.yml`) | If any actor — PR author, pusher, or the author/committer of any commit — is not a trusted human (`TRUSTED_AUTHORS` repo variable, default: repo owner), the PR may not touch `.github/protected-paths.txt` paths (CI, `.claude/`, `scripts/`, build/test entry points incl. shadowing names like `GNUmakefile` or `ruff.toml`, auth, deps, signing). Renames count via the old name; an incomplete API file/commit list fails; retargeting re-runs it. Dependabot may change only dependency files and `ci.yml` pins |
 
 - **Why the guard is a separate `pull_request_target` workflow:** a normal `pull_request` run executes
   the PR's own copy of the workflow and scripts, so an agent could edit the guard to pass itself.
   `pull_request_target` runs the base branch's copy and the guard only reads the PR's file list via
   the API; it never checks out or runs PR code. It first runs on PRs opened after it lands on `main`.
+- **Two tiers of high-risk files:** `protected-paths.txt` = forbidden to agents; CODEOWNERS = that
+  plus `client.py` and `api/openapi.json`, which agents may change with the owner's approval.
+- **Limits of the guard:** commit author logins come from commit emails, which a bot could forge;
+  a status check can be imitated by another job with the same name. The authoritative controls are
+  branch protection with required CODEOWNERS review, and bots that can push only to `factory/*`
+  branches (rulesets). The guard is defence in depth.
 - **Agents must never act with a trusted human's GitHub identity** (e.g. your PAT): the guard trusts
   identities, not branch names. The factory uses its own bot identity (step 6).
 - **Local mirror:** the pre-commit hook runs gitleaks (if installed), ruff and the smoke tests.

@@ -1,12 +1,35 @@
-# Paths only trusted humans may change (see guard.yml / TRUSTED_AUTHORS). One shell glob
-# per line; `*` also matches `/`. Humans change these in their own PRs. Keep in sync with
-# .github/CODEOWNERS.
+# Paths ONLY trusted humans may change (enforced by guard.yml; trusted = TRUSTED_AUTHORS repo
+# variable, default the repo owner — set it explicitly if the repo moves to an organisation).
+# One shell glob per line; `*` also matches `/`.
+#
+# Two tiers of high-risk files:
+#   - this list:  forbidden to agents/bots — the gates, the factory's own config, auth, deps.
+#   - CODEOWNERS: everything here PLUS files agents may change but only with your approval
+#     (backend/lidl/client.py for Lidl API drift, api/openapi.json for new endpoints).
+# Keep both in sync.
+
+# CI, factory config, repo policy (incl. this file and the guard itself)
 .github/*
 .claude/*
-Makefile
 scripts/*
+
+# Build/test entry points — including names that SHADOW the real ones
+# (GNU make reads GNUmakefile/makefile before Makefile; ruff/pytest configs override pyproject.toml)
+Makefile
+GNUmakefile
+makefile
+backend/ruff.toml
+backend/.ruff.toml
+backend/pytest.ini
+backend/setup.cfg
+backend/tox.ini
+backend/conftest.py
+
+# Auth and dependencies
 backend/lidl/auth.py
 backend/pyproject.toml
 backend/uv.lock
+
+# Release signing
 android/keystore/*
 android/app/signing.gradle.kts

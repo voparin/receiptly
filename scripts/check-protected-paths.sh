@@ -5,7 +5,7 @@
 #   stdin: changed paths, one per line. Include the OLD name of renamed files.
 #   actors: the PR author and whoever triggered the run (pusher). The check is
 #           skipped only if every actor is trusted.
-# dependabot[bot] may change dependency files and workflow pins, nothing else protected.
+# dependabot[bot] may change dependency files and ci.yml (action pins), nothing else protected.
 #
 # Runs from the base branch in guard.yml (pull_request_target): a PR cannot edit
 # the guard that judges it. Patterns: .github/protected-paths.txt (shell globs,
@@ -27,7 +27,8 @@ if [ -z "$untrusted" ]; then
   exit 0
 fi
 
-exempt="backend/uv.lock backend/pyproject.toml .github/workflows/*"
+# Dependabot bumps deps and action pins; never the guard itself.
+exempt="backend/uv.lock backend/pyproject.toml .github/workflows/ci.yml"
 only_dependabot=yes
 for actor in $untrusted; do
   if [ "$actor" != "dependabot[bot]" ]; then only_dependabot=no; fi
