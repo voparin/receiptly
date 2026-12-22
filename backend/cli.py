@@ -356,7 +356,8 @@ def items_list(sort: str, limit: int | None):
 
 
 @cli.command()
-@click.option("--host", default="0.0.0.0", show_default=True, help="Bind host.")
+@click.option("--host", default="127.0.0.1", show_default=True,
+              help="Bind host. The web UI has no login: use 0.0.0.0 only on a trusted private network.")
 @click.option("--port", default=8000, show_default=True, help="Port to listen on.")
 def serve(host: str, port: int):
     """Start the web interface."""

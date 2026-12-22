@@ -463,3 +463,10 @@ class TestSortableTables:
             r = client.get(path)
             assert "sortTable" in r.text, f"sortTable JS missing on {path}"
 
+
+
+def test_serve_binds_localhost_by_default():
+    """The HTML UI has no auth: exposing it to the network must be an explicit choice."""
+    from cli import serve
+    host = next(p for p in serve.params if p.name == "host")
+    assert host.default == "127.0.0.1"
