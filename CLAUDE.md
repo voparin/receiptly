@@ -25,10 +25,13 @@ make install-hooks  # install the pre-commit hook
    Never commit to `main` directly. Never merge locally — merging happens on GitHub via PR.
 2. If a design decision changes, update `ARCHITECTURE.md` in the same PR.
 3. Write a failing test first, then implement until it passes.
-4. `make check` must be green before you open or update a PR. CI re-runs it plus a secret scan and,
-   on `factory/*` branches, a protected-paths check (`.github/protected-paths.txt`).
-5. Open a PR that links its issue, states the risk tier (see below) and lists the test evidence.
-6. Update `BACKLOG.md` only for work that has no GitHub issue.
+4. `make check` must be green before you open or update a PR. CI re-runs it plus a secret scan, and a
+   guard rejects PRs by agents/bots that touch `.github/protected-paths.txt` paths.
+5. Run `/code-review` on the branch. Fix every correctness finding (with a test), or answer it in the
+   PR description if you judge it not a bug. The author never counts as the reviewer.
+6. Open a PR that links its issue, states the risk tier (see below), lists the test evidence and
+   summarises the review findings and how each was resolved.
+7. Update `BACKLOG.md` only for work that has no GitHub issue.
 
 ### Commit messages
 `feat:` new feature · `fix:` bug fix · `test:` tests only · `chore:` deps, docs, config ·
@@ -38,7 +41,7 @@ make install-hooks  # install the pre-commit hook
 - **High — a human must approve:** `backend/lidl/auth.py`, `backend/lidl/client.py` (reverse-engineered
   API and parser), DB schema changes, breaking API-contract changes (removing/renaming anything in `api/openapi.json`), anything under `.github/`,
   `.claude/`, `scripts/`, dependencies (`pyproject.toml`, `uv.lock`), signing/release config, `Makefile`.
-  Agent branches cannot change the protected subset at all (CI fails).
+  Agents and bots cannot change the protected subset at all (the guard fails their PR).
 - **Low:** UI, stats queries, tests, docs, additive API changes.
 
 ## Hard rules

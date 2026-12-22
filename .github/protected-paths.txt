@@ -1,5 +1,6 @@
-# Paths an agent branch (factory/*) may never change. One shell glob per line.
-# Humans change these in their own PRs. Keep in sync with .github/CODEOWNERS.
+# Paths only trusted humans may change (see guard.yml / TRUSTED_AUTHORS). One shell glob
+# per line; `*` also matches `/`. Humans change these in their own PRs. Keep in sync with
+# .github/CODEOWNERS.
 .github/*
 .claude/*
 Makefile

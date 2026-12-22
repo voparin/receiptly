@@ -11,5 +11,8 @@ Closes #
 - [ ] New/changed behaviour has a test that failed before the change
 - [ ] `api/openapi.json` regenerated (`make api-spec`) if `/api/v1` changed — breaking changes called out
 
+## Review
+<!-- /code-review findings and how each was resolved (fixed + test, or why it is not a bug) -->
+
 ## Agent transcript
 <!-- factory PRs: link to the workflow run / transcript artifact -->

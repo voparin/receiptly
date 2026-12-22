@@ -13,8 +13,14 @@ Agents propose; deterministic checks decide. All gates run in `.github/workflows
 |---|---|
 | `backend (lint + tests + API contract)` | `make check`: `uv sync --locked` (lockfile matches), ruff (bug-catching rules), full pytest incl. the OpenAPI drift test |
 | `secret scan (gitleaks)` | No credentials in any commit of the PR |
-| `protected paths (agent branches)` | `factory/*` branches may not touch `.github/protected-paths.txt` paths (CI, `.claude/`, `Makefile`, `scripts/`, auth, deps, signing) |
+| `protected paths` (`guard.yml`) | If the PR author or pusher is not a trusted human (`TRUSTED_AUTHORS` repo variable, default: repo owner), the PR may not touch `.github/protected-paths.txt` paths (CI, `.claude/`, `Makefile`, `scripts/`, auth, deps, signing). Renames count via the old name. Dependabot may change only dependency files and workflow pins |
 
+- **Why the guard is a separate `pull_request_target` workflow:** a normal `pull_request` run executes
+  the PR's own copy of the workflow and scripts, so an agent could edit the guard to pass itself.
+  `pull_request_target` runs the base branch's copy and the guard only reads the PR's file list via
+  the API; it never checks out or runs PR code. It first runs on PRs opened after it lands on `main`.
+- **Agents must never act with a trusted human's GitHub identity** (e.g. your PAT): the guard trusts
+  identities, not branch names. The factory uses its own bot identity (step 6).
 - **Local mirror:** the pre-commit hook runs gitleaks (if installed), ruff and the smoke tests.
 - **CODEOWNERS** marks the high-risk paths; it becomes enforcing once code-owner review is required.
 - **Actions are pinned by commit SHA**; Dependabot proposes updates (actions + `uv` deps) weekly.

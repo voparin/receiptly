@@ -1,8 +1,8 @@
 # One obvious command per job. Humans, agents and CI all use these targets.
 .PHONY: check backend-check backend-lint backend-test backend-smoke backend-sync-deps \
-        api-spec secrets install-hooks
+        api-spec guard-test secrets install-hooks
 
-check: backend-check  ## Everything that must be green before a PR (more targets join as layers are added)
+check: backend-check guard-test  ## Everything that must be green before a PR (more targets join as layers are added)
 
 backend-sync-deps:  ## Install deps exactly as locked (fails if uv.lock is out of date)
 	cd backend && uv sync --locked
@@ -21,6 +21,9 @@ backend-smoke:  ## Fast subset used by the pre-commit hook
 api-spec:  ## Regenerate api/openapi.json from the backend (commit the result)
 	mkdir -p api
 	cd backend && uv run python -m web.api > ../api/openapi.json
+
+guard-test:  ## Tests for the protected-paths guard script
+	sh scripts/test-check-protected-paths.sh
 
 secrets:  ## Scan staged changes for secrets (needs gitleaks: `brew install gitleaks`)
 	gitleaks git --pre-commit --staged --redact --no-banner .

@@ -29,7 +29,7 @@ body=$(cat <<JSON
         "required_status_checks": [
           { "context": "backend (lint + tests + API contract)" },
           { "context": "secret scan (gitleaks)" },
-          { "context": "protected paths (agent branches)" }
+          { "context": "protected paths" }
         ] } }
   ]
 }
