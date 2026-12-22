@@ -1,12 +1,18 @@
 # One obvious command per job. Humans, agents and CI all use these targets.
-.PHONY: check backend-check backend-smoke backend-sync-deps api-spec install-hooks
+.PHONY: check backend-check backend-lint backend-test backend-smoke backend-sync-deps \
+        api-spec guard-test secrets install-hooks
 
-check: backend-check  ## Everything that must be green before a PR (more targets join as layers are added)
+check: backend-check guard-test  ## Everything that must be green before a PR (more targets join as layers are added)
 
-backend-sync-deps:
-	cd backend && uv sync
+backend-sync-deps:  ## Install deps exactly as locked (fails if uv.lock is out of date)
+	cd backend && uv sync --locked
 
-backend-check: backend-sync-deps  ## Full backend test suite (no network: HTTP is mocked)
+backend-check: backend-sync-deps backend-lint backend-test  ## Lint + full backend test suite (no network)
+
+backend-lint:
+	cd backend && uv run ruff check .
+
+backend-test:
 	cd backend && uv run pytest -q
 
 backend-smoke:  ## Fast subset used by the pre-commit hook
@@ -15,6 +21,12 @@ backend-smoke:  ## Fast subset used by the pre-commit hook
 api-spec:  ## Regenerate api/openapi.json from the backend (commit the result)
 	mkdir -p api
 	cd backend && uv run python -m web.api > ../api/openapi.json
+
+guard-test:  ## Tests for the protected-paths guard script
+	sh scripts/test-check-protected-paths.sh
+
+secrets:  ## Scan staged changes for secrets (needs gitleaks: `brew install gitleaks`)
+	gitleaks git --pre-commit --staged --redact --no-banner .
 
 install-hooks:
 	sh scripts/install-hooks.sh

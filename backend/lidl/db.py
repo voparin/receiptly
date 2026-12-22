@@ -563,7 +563,6 @@ def smart_basket_inflation(
                 assigned[n] = canonical
 
         # ── 3. Recency-weighted scores ────────────────────────────────────────
-        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         recent_cutoff = (datetime.now(timezone.utc) - timedelta(days=recent_days)).strftime("%Y-%m-%d")
         year_cutoff   = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d")
 

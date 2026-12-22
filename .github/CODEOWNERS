@@ -1,0 +1,22 @@
+# High-risk paths: a human (the repo owner) owns them.
+# Enforced as required reviews once branch protection is available (see ARCHITECTURE.md).
+# Superset of .github/protected-paths.txt: also client.py and openapi.json, which agents may
+# change but only with this approval. Keep both in sync.
+/.github/                    @voparin
+/.claude/                    @voparin
+/Makefile                    @voparin
+/GNUmakefile                 @voparin
+/makefile                    @voparin
+/backend/ruff.toml           @voparin
+/backend/.ruff.toml          @voparin
+/backend/pytest.ini          @voparin
+/backend/setup.cfg           @voparin
+/backend/tox.ini             @voparin
+/backend/conftest.py         @voparin
+/scripts/                    @voparin
+/api/openapi.json            @voparin
+/backend/lidl/auth.py        @voparin
+/backend/lidl/client.py      @voparin
+/backend/pyproject.toml      @voparin
+/backend/uv.lock             @voparin
+/android/keystore/           @voparin

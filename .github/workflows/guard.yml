@@ -1,0 +1,77 @@
+# Protected-paths guard. Lives in its own workflow on purpose:
+#
+# SECURITY: pull_request_target runs THIS FILE AND THE SCRIPT FROM THE BASE BRANCH,
+# so a PR cannot weaken the guard that judges it (a plain pull_request run would
+# execute the PR's own copy). It must never check out, build or run PR code: it
+# only reads the PR's file and commit lists from the API. Treat every PR-supplied
+# string (file names, logins) as data — pass via env/files, never interpolate into `run:`.
+#
+# This is defence in depth. The authoritative control is branch protection with
+# required CODEOWNERS review (scripts/apply-branch-protection.sh); a status check
+# alone can be imitated by another job with the same name.
+name: guard
+
+on:
+  pull_request_target:
+    # `edited` covers retargeting the PR to another base branch (changes the diff).
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  protected-paths:
+    name: protected paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the BASE branch (never the PR head)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch changed files and commit actors (fail if the API list is incomplete)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_FILES: ${{ github.event.pull_request.changed_files }}
+          EXPECTED_COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+
+          # The files API returns at most 3000 files; the commits API at most 250 commits.
+          gh api "$api/files" --paginate --jq '.[] | .filename' > "$RUNNER_TEMP/files.txt"
+          got_files=$(wc -l < "$RUNNER_TEMP/files.txt")
+          if [ "$got_files" -ne "$EXPECTED_FILES" ] || [ "$EXPECTED_FILES" -ge 3000 ]; then
+            echo "::error::File list incomplete ($got_files of $EXPECTED_FILES). Split the PR."; exit 1
+          fi
+          gh api "$api/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' \
+            > "$RUNNER_TEMP/changed.txt"
+
+          # Every commit's author and committer count as actors. Unlinked emails become
+          # "unknown-*" (never trusted). GitHub's own merge/UI committer "web-flow" is neutral.
+          gh api "$api/commits" --paginate \
+            --jq '.[] | (.author.login // "unknown-author"), (.committer.login // "unknown-committer")' \
+            | grep -vx 'web-flow' | sort -u > "$RUNNER_TEMP/actors.txt" || true
+          got_commits=$(gh api "$api/commits" --paginate --jq '.[].sha' | wc -l)
+          if [ "$got_commits" -ne "$EXPECTED_COMMITS" ] || [ "$EXPECTED_COMMITS" -ge 250 ]; then
+            echo "::error::Commit list incomplete ($got_commits of $EXPECTED_COMMITS). Split the PR."; exit 1
+          fi
+          echo "$got_files file(s), $got_commits commit(s); actors: $(tr '\n' ' ' < "$RUNNER_TEMP/actors.txt")"
+
+      - name: Untrusted actors must not touch protected paths
+        env:
+          TRUSTED: ${{ vars.TRUSTED_AUTHORS || github.repository_owner }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          set -euo pipefail
+          mapfile -t commit_actors < "$RUNNER_TEMP/actors.txt"
+          scripts/check-protected-paths.sh "$TRUSTED" "$PR_AUTHOR" "$SENDER" "${commit_actors[@]}" \
+            < "$RUNNER_TEMP/changed.txt"
