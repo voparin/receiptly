@@ -208,3 +208,86 @@ class TestSync:
 
     def test_trigger_requires_token(self, client):
         assert client.post("/api/v1/sync").status_code == 401
+
+
+# ── review fixes ──────────────────────────────────────────────────────────────
+
+class TestPagingIsStable:
+    def test_same_date_receipts_page_without_duplicates_or_gaps(self, client, seeded_db):
+        for i in range(7):
+            lidl_db.upsert_receipt(
+                {"id": f"same-{i}", "date": "2024-09-01T10:00:00", "store_name": "S",
+                 "store_address": "", "total": 100.0, "currency": "HUF"}, [], seeded_db)
+        seen = []
+        for page in range(1, 10):
+            body = client.get(f"/api/v1/receipts?size=2&page={page}", headers=AUTH).json()
+            seen += [r["id"] for r in body["items"]]
+            if page >= body["total_pages"]:
+                break
+        assert len(seen) == len(set(seen)) == 9
+
+
+class TestUnparseableDates:
+    @pytest.fixture
+    def bad_date(self, seeded_db):
+        lidl_db.upsert_receipt(
+            {"id": "no-date", "date": "", "store_name": "S", "store_address": "",
+             "total": 999.0, "currency": "HUF"}, [], seeded_db)
+
+    def test_spending_ignores_undated_receipts(self, client, bad_date):
+        r = client.get("/api/v1/stats/spending", headers=AUTH)
+        assert r.status_code == 200
+        assert [m["month"] for m in r.json()["monthly"]] == ["2023-03", "2024-06"]
+        assert all(w["weekday"] is not None for w in r.json()["weekday"])
+
+    def test_yoy_ignores_undated_receipts(self, client, bad_date):
+        r = client.get("/api/v1/stats/yoy", headers=AUTH)
+        assert r.status_code == 200
+        assert [y["year"] for y in r.json()] == ["2023", "2024"]
+
+    def test_html_spending_page_survives_too(self, client, bad_date):
+        assert client.get("/stats/spending").status_code == 200
+
+
+class TestSyncTriggerIsAtomic:
+    def test_response_reports_running(self, client, monkeypatch):
+        import threading
+        from web import server
+        release = threading.Event()
+        monkeypatch.setattr("web.server._run_sync", lambda: release.wait(2))
+        monkeypatch.setitem(server._sync_status, "running", False)
+        try:
+            r = client.post("/api/v1/sync", headers=AUTH)
+            assert r.status_code == 202
+            assert r.json()["running"] is True
+        finally:
+            release.set()
+
+    def test_concurrent_triggers_start_one_sync(self, client, monkeypatch):
+        import threading
+        from web import server
+        calls, release = [], threading.Event()
+
+        def fake_sync():
+            calls.append(1)
+            release.wait(2)
+
+        monkeypatch.setattr("web.server._run_sync", fake_sync)
+        monkeypatch.setitem(server._sync_status, "running", False)
+        barrier = threading.Barrier(8)
+
+        def hit():
+            barrier.wait()
+            server.start_sync()
+
+        threads = [threading.Thread(target=hit) for _ in range(8)]
+        try:
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            import time
+            time.sleep(0.05)
+            assert calls == [1]
+        finally:
+            release.set()

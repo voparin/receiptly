@@ -117,7 +117,7 @@ def list_receipts(page: int = 1, size: int = 50, path: str | None = None) -> tup
         total = db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
         rows = db.execute(
             """SELECT id, date, store_name, store_address, total, currency
-               FROM receipts ORDER BY date DESC LIMIT ? OFFSET ?""",
+               FROM receipts ORDER BY date DESC, id DESC LIMIT ? OFFSET ?""",
             (size, offset),
         ).fetchall()
     return [dict(r) for r in rows], total
@@ -686,6 +686,7 @@ def monthly_spend(path: str | None = None) -> list[dict]:
                       SUM(total) AS spend,
                       AVG(total) AS avg_basket
                FROM receipts
+               WHERE strftime('%Y-%m', date) IS NOT NULL
                GROUP BY month
                ORDER BY month"""
         ).fetchall()
@@ -701,6 +702,7 @@ def spend_by_weekday(path: str | None = None) -> list[dict]:
                       SUM(total) AS spend,
                       AVG(total) AS avg_basket
                FROM receipts
+               WHERE strftime('%w', date) IS NOT NULL
                GROUP BY weekday
                ORDER BY weekday"""
         ).fetchall()
@@ -763,6 +765,7 @@ def yoy_spend(path: str | None = None) -> list[dict]:
                       SUM(total) AS spend,
                       AVG(total) AS avg_basket
                FROM receipts
+               WHERE strftime('%Y', date) IS NOT NULL
                GROUP BY year
                ORDER BY year"""
         ).fetchall()

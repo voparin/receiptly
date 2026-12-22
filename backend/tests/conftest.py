@@ -61,3 +61,12 @@ def seeded_db(tmp_path):
     for r in RECEIPTS:
         lidl_db.upsert_receipt(r, ITEMS[r["id"]], path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _reset_sync_status():
+    """Sync state is module-global in web.server; never let one test's sync leak into another."""
+    from web import server
+    server._sync_status.update(running=False, message="")
+    yield
+    server._sync_status.update(running=False, message="")

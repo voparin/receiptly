@@ -10,7 +10,6 @@ JSON API (/api/v1) — the contract the Android app is generated from.
 import json
 import os
 import secrets
-import threading
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -255,8 +254,7 @@ def sync_status():
 def sync_trigger():
     """Start a background sync from Lidl Plus if one is not already running."""
     from web import server
-    if not server._sync_status["running"]:
-        threading.Thread(target=server._run_sync, daemon=True).start()
+    server.start_sync()
     return server._sync_status.copy()
 
 

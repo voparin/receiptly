@@ -24,6 +24,7 @@ _jinja.filters["tojson"] = lambda v: json.dumps(v, ensure_ascii=False)
 
 _WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 _sync_status = {"running": False, "message": ""}
+_sync_lock = threading.Lock()
 _active_runs: dict[str, threading.Event] = {}  # run_id -> stop event
 
 
@@ -235,10 +236,21 @@ def _run_sync():
         _sync_status["running"] = False
 
 
+def start_sync() -> bool:
+    """Start a background sync unless one is running. Atomic: concurrent callers
+    start at most one. Returns True if this call started it."""
+    with _sync_lock:
+        if _sync_status["running"]:
+            return False
+        _sync_status["running"] = True
+        _sync_status["message"] = "Syncing…"
+    threading.Thread(target=_run_sync, daemon=True).start()
+    return True
+
+
 @app.post("/sync")
 async def sync_trigger():
-    if not _sync_status["running"]:
-        threading.Thread(target=_run_sync, daemon=True).start()
+    start_sync()
     return RedirectResponse("/?syncing=1", status_code=303)
 
 
