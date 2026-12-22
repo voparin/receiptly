@@ -241,3 +241,113 @@ class TestSeedFakeCli:
         r = self._run("--path", path, "--force")
         assert r.exit_code != 0 and "real" in r.output.lower()
         assert db.receipt_count(path) == 1
+
+
+# ── review fixes: fake mode can never touch real credentials or real data ─────
+
+class TestFakeModeGuards:
+    @pytest.fixture
+    def real_home(self, tmp_path, monkeypatch):
+        """A cwd holding a 'real' .env and lidl.db, like backend/ on the user's machine."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("LIDL_REFRESH_TOKEN=REAL-REFRESH\n")
+        for var in ("LIDL_ENV_FILE", "LIDL_DB_PATH", "LIDL_ACCOUNTS_BASE", "LIDL_TICKETS_BASE"):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setenv("LIDL_COUNTRY", "HU")
+        return tmp_path
+
+    def test_one_override_alone_is_refused(self, real_home, monkeypatch):
+        from lidl import client
+        monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
+        monkeypatch.setenv("LIDL_ENV_FILE", str(real_home / "throwaway.env"))
+        with pytest.raises(RuntimeError, match="both"):
+            client._tickets_base()
+
+    def test_fake_mode_requires_explicit_env_file(self, real_home, monkeypatch):
+        from lidl import auth
+        monkeypatch.setenv("LIDL_ACCOUNTS_BASE", "http://127.0.0.1:9")
+        monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
+        with pytest.raises(RuntimeError, match="LIDL_ENV_FILE"):
+            auth._token_url()
+
+    def test_fake_mode_refuses_the_default_env_file(self, real_home, monkeypatch):
+        from lidl import auth
+        monkeypatch.setenv("LIDL_ACCOUNTS_BASE", "http://127.0.0.1:9")
+        monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
+        monkeypatch.setenv("LIDL_ENV_FILE", "./.env")
+        with pytest.raises(RuntimeError, match="LIDL_ENV_FILE"):
+            auth._token_url()
+
+    def test_real_tokens_survive_a_misconfigured_fake_sync(self, real_home, monkeypatch):
+        from lidl import client, fake_lidl
+        server = fake_lidl.serve_in_thread(fake_lidl.create_app(
+            fake_data.generate(seed=3, start="2024-01-01", end="2024-01-31")))
+        try:
+            monkeypatch.setenv("LIDL_ACCOUNTS_BASE", server.base_url)
+            monkeypatch.setenv("LIDL_TICKETS_BASE", server.base_url + "/api")
+            with pytest.raises(RuntimeError):
+                client.sync_all(path=str(real_home / "x.db"))
+        finally:
+            server.stop()
+        assert (real_home / ".env").read_text() == "LIDL_REFRESH_TOKEN=REAL-REFRESH\n"
+
+    def test_fake_sync_refuses_a_db_with_real_receipts(self, real_home, monkeypatch):
+        from lidl import client
+        real_db = str(real_home / "lidl.db")
+        db.init(real_db)
+        db.upsert_receipt({"id": "123456789", "date": "2024-01-01T10:00:00", "store_name": "x",
+                           "store_address": "", "total": 1.0, "currency": "HUF"}, [], real_db)
+        monkeypatch.setenv("LIDL_ACCOUNTS_BASE", "http://127.0.0.1:9")
+        monkeypatch.setenv("LIDL_TICKETS_BASE", "http://127.0.0.1:9/api")
+        monkeypatch.setenv("LIDL_ENV_FILE", str(real_home / "throwaway.env"))
+        with pytest.raises(RuntimeError, match="real receipts"):
+            client.sync_all(path=real_db)
+        assert db.receipt_count(real_db) == 1
+
+    def test_no_override_means_no_fake_mode_checks(self, real_home):
+        from lidl import auth, client
+        assert auth._token_url().startswith("https://accounts.lidl.com")
+        assert client._tickets_base().startswith("https://tickets.lidlplus.com")
+
+
+class TestSeedFakeSafety:
+    def _run(self, *args):
+        from click.testing import CliRunner
+        from cli import cli
+        return CliRunner().invoke(cli, ["seed-fake", *args])
+
+    def test_force_never_deletes_a_non_receipts_sqlite_file(self, tmp_path):
+        import sqlite3
+        other = tmp_path / "notes.sqlite"
+        con = sqlite3.connect(other)
+        con.execute("CREATE TABLE notes (t TEXT)")
+        con.execute("INSERT INTO notes VALUES ('keep me')")
+        con.commit(); con.close()
+        r = self._run("--path", str(other), "--force")
+        assert r.exit_code != 0
+        assert sqlite3.connect(other).execute("SELECT t FROM notes").fetchone()[0] == "keep me"
+
+    def test_force_never_deletes_a_non_sqlite_file(self, tmp_path):
+        f = tmp_path / "important.txt"
+        f.write_text("data")
+        r = self._run("--path", str(f), "--force")
+        assert r.exit_code != 0 and f.read_text() == "data"
+
+    def test_empty_file_may_be_replaced(self, tmp_path):
+        f = tmp_path / "f.db"
+        f.touch()
+        r = self._run("--path", str(f), "--start", "2024-11-01")
+        assert r.exit_code == 0, r.output
+        assert db.receipt_count(str(f)) > 0
+
+    def test_force_clears_stale_wal_and_shm(self, tmp_path):
+        path = tmp_path / "f.db"
+        self._run("--path", str(path), "--start", "2024-11-01", "--seed", "1")
+        for suffix in ("-wal", "-shm"):
+            (tmp_path / f"f.db{suffix}").write_bytes(b"STALE" * 100)
+        r = self._run("--path", str(path), "--start", "2024-12-01", "--seed", "2", "--force")
+        assert r.exit_code == 0, r.output
+        for suffix in ("-wal", "-shm"):
+            p = tmp_path / f"f.db{suffix}"
+            assert not p.exists() or b"STALE" not in p.read_bytes()
+        assert db.receipt_count(str(path)) > 0

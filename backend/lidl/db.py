@@ -1,5 +1,6 @@
 import sqlite3
 import os
+from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -22,6 +23,25 @@ def _conn(path: str | None = None):
         raise
     finally:
         db.close()
+
+
+def classify_db(path: str) -> str:
+    """'empty' (missing or 0-byte file), 'fake' (receipts table, every ID starts with FAKE),
+    'real' (any other receipt) or 'other' (not SQLite, or no receipts table). Read-only."""
+    p = Path(path)
+    if not p.exists() or p.stat().st_size == 0:
+        return "empty"
+    try:
+        con = sqlite3.connect(f"file:{p.resolve()}?mode=ro", uri=True)
+        try:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='receipts'").fetchone():
+                return "other"
+            real = con.execute("SELECT COUNT(*) FROM receipts WHERE id NOT LIKE 'FAKE%'").fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return "other"
+    return "real" if real else "fake"
 
 
 def init(path: str | None = None) -> None:

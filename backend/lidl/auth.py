@@ -24,17 +24,40 @@ _APP_HEADERS = {
 }
 
 
-def local_override(var: str, default: str) -> str:
-    """Return env `var` if set, else `default`. Overrides exist only to point the client
-    at a local fake server (lidl.fake_lidl), so anything but localhost is refused —
-    a mis-set variable must never send real credentials to another host."""
+_OVERRIDES = ("LIDL_ACCOUNTS_BASE", "LIDL_TICKETS_BASE")
+
+
+def fake_mode() -> bool:
+    """True when the client is pointed at a local fake server (lidl.fake_lidl).
+
+    Validates the whole configuration, so fake mode can never involve real
+    credentials or real data:
+      - every override must point at localhost,
+      - both overrides must be set together (no half-real, half-fake setup),
+      - LIDL_ENV_FILE must name a throwaway env file, never the default .env, so
+        real tokens are neither sent to the fake server nor overwritten by it.
+    """
     from urllib.parse import urlparse
-    value = os.getenv(var, "").rstrip("/")
-    if not value:
-        return default
-    if urlparse(value).hostname not in ("127.0.0.1", "localhost", "::1"):
-        raise RuntimeError(f"{var} may only point to localhost (fake server), got {value!r}")
-    return value
+    set_vars = [v for v in _OVERRIDES if os.getenv(v, "").strip()]
+    if not set_vars:
+        return False
+    for var in set_vars:
+        value = os.environ[var].strip()
+        if urlparse(value).hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise RuntimeError(f"{var} may only point to localhost (fake server), got {value!r}")
+    if len(set_vars) != len(_OVERRIDES):
+        raise RuntimeError("Fake mode needs both LIDL_ACCOUNTS_BASE and LIDL_TICKETS_BASE set "
+                           "(or neither), so requests never mix real and fake endpoints.")
+    env_file = os.getenv("LIDL_ENV_FILE", "").strip()
+    if not env_file or Path(env_file).resolve() == Path(".env").resolve():
+        raise RuntimeError("Fake mode needs LIDL_ENV_FILE pointing to a throwaway env file (not .env), "
+                           "so real tokens are never sent to the fake server or overwritten.")
+    return True
+
+
+def local_override(var: str, default: str) -> str:
+    """The fake-server URL from `var` in (validated) fake mode, else `default`."""
+    return os.environ[var].strip().rstrip("/") if fake_mode() else default
 
 
 def _token_url() -> str:

@@ -7,7 +7,7 @@ from html import unescape
 
 import httpx
 
-from lidl.auth import get_access_token, local_override, _APP_HEADERS
+from lidl.auth import fake_mode, get_access_token, local_override, _APP_HEADERS
 
 _TICKETS_BASE = "https://tickets.lidlplus.com/api"
 _PAGE_SIZE = 100
@@ -207,6 +207,9 @@ def sync_all(since: datetime | None = None, force: bool = False,
     from lidl import db
 
     db_path = path or os.getenv("LIDL_DB_PATH", "lidl.db")
+    if fake_mode() and db.classify_db(db_path) == "real":
+        raise RuntimeError(f"Refusing to sync fake-server data into {db_path}: it holds real receipts. "
+                           "Use a separate DB (e.g. LIDL_DB_PATH=fake.db).")
     db.init(db_path)
 
     # Load the set of already-cached IDs once up front

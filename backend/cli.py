@@ -392,21 +392,28 @@ def seed_fake(path: str, seed: int, start: str, force: bool):
     from lidl import db, fake_data
 
     target = Path(path)
-    if target.exists():
-        with db._conn(path) as conn:
-            real = conn.execute(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name='receipts'").fetchone()[0] and \
-                conn.execute("SELECT COUNT(*) FROM receipts WHERE id NOT LIKE 'FAKE%'").fetchone()[0]
-        if real:
-            console.print(f"[red]Refusing:[/red] {path} contains {real} real receipt(s). "
-                          "seed-fake only writes to fake databases.")
-            sys.exit(1)
-        if not force:
-            console.print(f"[red]{path} exists.[/red] Use --force to replace it.")
-            sys.exit(1)
-        target.unlink()
+    kind = db.classify_db(path)
+    if kind == "real":
+        console.print(f"[red]Refusing:[/red] {path} contains real receipts. "
+                      "seed-fake only writes to fake databases.")
+        sys.exit(1)
+    if kind == "other":
+        console.print(f"[red]Refusing:[/red] {path} exists and is not a receipts database. "
+                      "seed-fake never deletes it, with or without --force.")
+        sys.exit(1)
+    if kind == "fake" and not force:
+        console.print(f"[red]{path} exists.[/red] Use --force to replace it.")
+        sys.exit(1)
 
-    count = fake_data.seed_db(path, fake_data.generate(seed=seed, start=start))
+    # Build next to the target, then swap it in atomically; drop the old DB's WAL/SHM
+    # so SQLite never replays a stale journal into the new file.
+    tmp = target.with_name(target.name + ".building")
+    for f in (tmp, Path(f"{tmp}-wal"), Path(f"{tmp}-shm")):
+        f.unlink(missing_ok=True)
+    count = fake_data.seed_db(str(tmp), fake_data.generate(seed=seed, start=start))
+    for suffix in ("-wal", "-shm"):
+        Path(f"{target}{suffix}").unlink(missing_ok=True)
+    tmp.replace(target)
     console.print(f"[green]Created {path}[/green] with {count} synthetic receipts. "
                   f"Try: LIDL_DB_PATH={path} uv run lidl serve")
 
