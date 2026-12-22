@@ -356,7 +356,8 @@ def items_list(sort: str, limit: int | None):
 
 
 @cli.command()
-@click.option("--host", default="0.0.0.0", show_default=True, help="Bind host.")
+@click.option("--host", default="127.0.0.1", show_default=True,
+              help="Bind host. The web UI has no login: use 0.0.0.0 only on a trusted private network.")
 @click.option("--port", default=8000, show_default=True, help="Port to listen on.")
 def serve(host: str, port: int):
     """Start the web interface."""
@@ -378,6 +379,46 @@ def login():
     except Exception as e:
         console.print(f"[red]Login failed:[/red] {e}")
         sys.exit(1)
+
+
+@cli.command("seed-fake")
+@click.option("--path", default="fake.db", show_default=True, help="SQLite file to create.")
+@click.option("--seed", default=42, show_default=True, help="Random seed (same seed, same data).")
+@click.option("--start", default="2022-01-01", show_default=True, help="First day of history.")
+@click.option("--force", is_flag=True, help="Replace an existing fake DB.")
+def seed_fake(path: str, seed: int, start: str, force: bool):
+    """Create a DB of synthetic receipts (for development, demos and screenshots)."""
+    from pathlib import Path
+    from lidl import db, fake_data
+
+    target = Path(path)
+    kind = db.classify_db(path)
+    if kind == "real":
+        console.print(f"[red]Refusing:[/red] {path} contains real receipts. "
+                      "seed-fake only writes to fake databases.")
+        sys.exit(1)
+    if kind == "other":
+        console.print(f"[red]Refusing:[/red] {path} exists and is not a receipts database. "
+                      "seed-fake never deletes it, with or without --force.")
+        sys.exit(1)
+    if kind == "unknown":
+        console.print(f"[red]Refusing:[/red] {path} could not be read (locked?). Nothing was changed.")
+        sys.exit(1)
+    if kind in ("fake", "initialised") and not force:
+        console.print(f"[red]{path} exists.[/red] Use --force to replace it.")
+        sys.exit(1)
+
+    # Build next to the target, then swap it in atomically; drop the old DB's WAL/SHM
+    # so SQLite never replays a stale journal into the new file.
+    tmp = target.with_name(target.name + ".building")
+    for f in (tmp, Path(f"{tmp}-wal"), Path(f"{tmp}-shm")):
+        f.unlink(missing_ok=True)
+    count = fake_data.seed_db(str(tmp), fake_data.generate(seed=seed, start=start))
+    for suffix in ("-wal", "-shm"):
+        Path(f"{target}{suffix}").unlink(missing_ok=True)
+    tmp.replace(target)
+    console.print(f"[green]Created {path}[/green] with {count} synthetic receipts. "
+                  f"Try: LIDL_DB_PATH={path} uv run lidl serve")
 
 
 if __name__ == "__main__":

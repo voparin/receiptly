@@ -103,6 +103,24 @@ same FastAPI app as the HTML UI.
 - **operationIds** are the handler names (`receipt_detail`, `stats_yoy`, …) for clean generated method names.
 - **Not yet exposed:** basket inflation (`/stats/basket`) and AI insights (SSE stream).
 
+## Synthetic data and the fake Lidl API
+Real data (`lidl.db`) and real credentials (`.env`) never reach agents, CI or screenshots.
+- `lidl/fake_data.py` generates deterministic fictional receipts (seeded): weekday rhythm, a stable
+  staple basket, co-purchased pairs, per-item inflation, rare price spikes, discounts, a mid-history
+  product rename and accented names, so every stats query has meaningful data. IDs start with `FAKE`.
+  `lidl seed-fake` writes them to a DB and refuses any DB holding non-`FAKE` receipts.
+- `lidl/fake_lidl.py` serves the token, ticket-list and ticket-detail endpoints from that data, in the
+  Hungarian HTML or the JSON receipt format, with optional failure injection. End-to-end tests run the
+  real `auth` + `client` + parser + DB against it.
+- The client reaches it in **fake mode**, switched on by `LIDL_ACCOUNTS_BASE` / `LIDL_TICKETS_BASE`.
+  `auth.fake_mode()` validates the whole setup: both variables together, localhost only, and an
+  explicit throwaway `LIDL_ENV_FILE` whose stored tokens are all `fake-…` (a content check, so copies,
+  links and other paths to the real `.env` are refused too); `lidl login` is disabled. `sync_all`
+  fails closed: in fake mode it only writes to empty or fake DBs; a real sync refuses a fake DB.
+- Tests are hermetic (`tests/conftest.py`): a throwaway env file, no non-localhost network, no browser.
+- `lidl seed-fake` only replaces empty files or verified fake DBs (`db.classify_db`); it builds in a
+  temp file, swaps it in atomically and removes stale `-wal`/`-shm` files.
+
 ## Search
 Two-pass:
 1. SQL `LIKE '%query%'` (case-insensitive via `COLLATE NOCASE`) for exact substring matches — fast.

@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from dotenv import dotenv_values, set_key
 
-_TOKEN_URL = "https://accounts.lidl.com/connect/token"
+_ACCOUNTS_BASE = "https://accounts.lidl.com"
 _AUTH_URL = "https://accounts.lidl.com/connect/authorize"
 _CLIENT_ID = "LidlPlusNativeClient"
 _REDIRECT_URI = "com.lidlplus.app://callback"
@@ -24,6 +24,58 @@ _APP_HEADERS = {
 }
 
 
+_OVERRIDES = ("LIDL_ACCOUNTS_BASE", "LIDL_TICKETS_BASE")
+
+
+def fake_mode() -> bool:
+    """True when the client is pointed at a local fake server (lidl.fake_lidl).
+
+    Validates the whole configuration, so fake mode can never involve real
+    credentials or real data:
+      - every override must point at localhost,
+      - both overrides must be set together (no half-real, half-fake setup),
+      - LIDL_ENV_FILE must name a throwaway env file, never the default .env, so
+        real tokens are neither sent to the fake server nor overwritten by it.
+    """
+    from urllib.parse import urlparse
+    set_vars = [v for v in _OVERRIDES if os.getenv(v, "").strip()]
+    if not set_vars:
+        return False
+    for var in set_vars:
+        value = os.environ[var].strip()
+        if urlparse(value).hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise RuntimeError(f"{var} may only point to localhost (fake server), got {value!r}")
+    if len(set_vars) != len(_OVERRIDES):
+        raise RuntimeError("Fake mode needs both LIDL_ACCOUNTS_BASE and LIDL_TICKETS_BASE set "
+                           "(or neither), so requests never mix real and fake endpoints.")
+    env_file = os.getenv("LIDL_ENV_FILE", "").strip()
+    if not env_file:
+        raise RuntimeError("Fake mode needs LIDL_ENV_FILE pointing to a throwaway env file (not .env), "
+                           "so real tokens are never sent to the fake server or overwritten.")
+    target = _env_path()  # exactly the file tokens will be read from and written to
+    for real_env in (Path(".env"), Path(__file__).resolve().parents[1] / ".env"):
+        if target.exists() and real_env.exists() and os.path.samefile(target, real_env):
+            raise RuntimeError(f"Fake mode refuses LIDL_ENV_FILE={env_file}: that is the real .env.")
+    # Content check — catches copies, hard links and symlinks of the real file wherever they
+    # live: in fake mode every stored token must be a fake one ("fake-…", as the fake server issues).
+    values = dotenv_values(target) if target.exists() else {}
+    for key in ("LIDL_REFRESH_TOKEN", "LIDL_ACCESS_TOKEN"):
+        value = (values.get(key) or "").strip()
+        if value and not value.startswith("fake-"):
+            raise RuntimeError(f"Fake mode refuses LIDL_ENV_FILE={env_file}: it holds a real {key}. "
+                               "Use a throwaway file, e.g. containing LIDL_REFRESH_TOKEN=fake-start.")
+    return True
+
+
+def local_override(var: str, default: str) -> str:
+    """The fake-server URL from `var` in (validated) fake mode, else `default`."""
+    return os.environ[var].strip().rstrip("/") if fake_mode() else default
+
+
+def _token_url() -> str:
+    return local_override("LIDL_ACCOUNTS_BASE", _ACCOUNTS_BASE) + "/connect/token"
+
+
 def _pkce_pair() -> tuple[str, str]:
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
     challenge = base64.urlsafe_b64encode(
@@ -33,7 +85,8 @@ def _pkce_pair() -> tuple[str, str]:
 
 
 def _env_path() -> Path:
-    return Path(os.getenv("LIDL_ENV_FILE", ".env"))
+    """The env file tokens are read from and written to — also the one fake_mode() checks."""
+    return Path(os.getenv("LIDL_ENV_FILE", "").strip() or ".env")
 
 
 def _load_env() -> dict:
@@ -52,7 +105,7 @@ def _save_tokens(access_token: str, refresh_token: str, expires_in: int) -> None
 def _exchange_code(code: str, verifier: str) -> dict:
     cred = base64.b64encode(f"{_CLIENT_ID}:secret".encode()).decode()
     resp = httpx.post(
-        _TOKEN_URL,
+        _token_url(),
         headers={"Authorization": f"Basic {cred}", **_APP_HEADERS},
         data={
             "grant_type": "authorization_code",
@@ -69,7 +122,7 @@ def _exchange_code(code: str, verifier: str) -> dict:
 def _refresh(refresh_token: str) -> dict:
     cred = base64.b64encode(f"{_CLIENT_ID}:secret".encode()).decode()
     resp = httpx.post(
-        _TOKEN_URL,
+        _token_url(),
         headers={"Authorization": f"Basic {cred}", **_APP_HEADERS},
         data={
             "grant_type": "refresh_token",
@@ -83,6 +136,9 @@ def _refresh(refresh_token: str) -> dict:
 
 def login_interactive() -> str:
     """Open browser for initial login. Returns access token."""
+    if fake_mode():
+        raise RuntimeError("lidl login is not available in fake mode: it would send a real "
+                           "Lidl login code to the fake server. Unset LIDL_ACCOUNTS_BASE/LIDL_TICKETS_BASE.")
     from playwright.sync_api import sync_playwright
 
     verifier, challenge = _pkce_pair()

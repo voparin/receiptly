@@ -1,5 +1,6 @@
 import sqlite3
 import os
+from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -22,6 +23,38 @@ def _conn(path: str | None = None):
         raise
     finally:
         db.close()
+
+
+def classify_db(path: str) -> str:
+    """Classify a DB file, read-only. Callers must treat anything unexpected as a refusal.
+
+    'empty'   — missing, or a 0-byte file with no pending WAL data
+    'initialised' — a receipts table with no rows (e.g. after `lidl serve` ran once)
+    'fake'    — a receipts table whose IDs all start with FAKE
+    'real'    — a receipts table with any other ID
+    'other'   — not SQLite, or SQLite without a receipts table
+    'unknown' — could not be read (locked, permissions, …)
+    """
+    p = Path(path)
+    wal = Path(f"{p}-wal")
+    if not p.exists() or (p.stat().st_size == 0 and (not wal.exists() or wal.stat().st_size == 0)):
+        return "empty"
+    try:
+        con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='receipts'").fetchone():
+                return "other"
+            total, real = con.execute(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE id NOT LIKE 'FAKE%') FROM receipts").fetchone()
+        finally:
+            con.close()
+    except sqlite3.OperationalError:
+        return "unknown"
+    except sqlite3.DatabaseError:
+        return "other"
+    if total == 0:
+        return "initialised"
+    return "real" if real else "fake"
 
 
 def init(path: str | None = None) -> None:
